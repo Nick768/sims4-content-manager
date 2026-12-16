@@ -1,8 +1,9 @@
-# Fachkonzept: Sims 4 Galerie- & Store-Manager (Arbeitstitel „Sims4Tray“)
+# Fachkonzept: Sims 4 Content Manager
 
 | | |
 |---|---|
-| Version | 0.2 (Entwurf) |
+| Produktname | **Sims 4 Content Manager** (Beschluss m00368) |
+| Version | 0.3 (Entwurf) |
 | Datum | 2026-12-16 |
 | Status | Zur Abstimmung |
 | Zielplattform | Windows 10/11 x64, portabel, **Rust** (eine kleine EXE, keine Runtime) |
@@ -22,6 +23,11 @@ Downloads kostenpflichtiger Packs ohne Kauf.
 
 **Leitbild:** „Oma öffnet die EXE, tippt einen Namen ein, drückt einen großen Knopf, startet
 Sims 4, und das Grundstück ist in ihrer Bibliothek.“
+
+**Vorschaubilder sind Pflicht:** Jeder Galerie- und Store-Artikel wird mit seinen Vorschaubildern
+geladen und angezeigt (Karten in Suche/Entdecken, Detailansicht, „Meine Sachen“). Bilder werden
+lokal gecacht, damit Listen auch offline/bei langsamer Verbindung sofort Bilder zeigen; fehlende
+Bilder fallen auf ein Platzhalterbild zurück.
 
 Das vorhandene Node-Skript (`download.mjs`) ist nur **ein Baustein** (Referenz-Implementierung
 des Gallery-Resolvers und Tray-Builders). Das Gesamtprogramm besteht aus mehreren Modulen
@@ -85,23 +91,25 @@ des Gallery-Resolvers und Tray-Builders). Das Gesamtprogramm besteht aus mehrere
 
 | ID | Use Case | Beschreibung | Priorität |
 |---|---|---|---|
-| UC-09 | **Installierte Inhalte anzeigen** | Liste aller über das Programm verwalteten (und optional aller im Tray gefundenen) Inhalte mit Vorschaubild, Name, Typ, Ersteller, Installationsdatum, Dateigröße, zugehörige Dateien. | MUSS |
-| UC-10 | **Löschen (Deinstallieren)** | Einzelne oder mehrere Inhalte entfernen – mit Bestätigung („Wirklich löschen?“), Papierkorb statt endgültigem Löschen (wiederherstellbar). Original-Tray-Dateien, die nicht vom Programm stammen, werden nur auf ausdrücklichen Wunsch angefasst. | MUSS |
+| UC-09 | **Installierte Inhalte anzeigen** | **Eine** Liste aller Inhalte im Tray – verwaltete und fremde (nicht vom Programm installierte) – mit Vorschaubild, Name, Typ, Ersteller, Installationsdatum, Dateigröße, zugehörige Dateien; fremde Inhalte sind sichtbar gekennzeichnet (z. B. „nicht von uns installiert“). | MUSS |
+| UC-10 | **Löschen (Deinstallieren)** | Einzelne oder mehrere Inhalte entfernen – mit Bestätigung („Wirklich löschen?“); Standard: **Papierkorb** (wiederherstellbar), optional endgültig (Einstellung). Gilt auch für fremde Tray-Dateien. | MUSS |
 | UC-11 | **Aufräumen / Duplikate** | Doppelte Items (gleicher `remoteId`/Name) finden, verwaiste Dateien (Payload ohne `.trayitem` oder umgekehrt) anzeigen und bereinigen. | SOLL |
 | UC-12 | **Backup & Restore** | Kompletten Tray-Ordner oder ausgewählte Items als ZIP exportieren und wieder importieren. | SOLL |
 | UC-13 | **Tray-Ordner öffnen** | Schaltfläche öffnet den Tray-Ordner im Explorer (für Oma: „Ordner anzeigen“). | SOLL |
 | UC-14 | **Spielstatus prüfen** | Warnung, wenn Sims 4 läuft (Tray-Dateien sind dann ggf. gesperrt) → „Bitte Spiel schließen“. | MUSS |
 | UC-15 | **Installationsprotokoll** | Historie: was wann installiert/gelöscht, mit Quelle (Galerie-Link), Export als Text/JSON. | KANN |
+| UC-24 | **Vorschaubilder** | Vorschaubilder/Thumbnails für alle Karten, Detailansichten und Einträge in „Meine Sachen“ laden und anzeigen (inkl. Cache, Platzhalter, Lazy-Loading). | MUSS |
+| UC-25 | **ZIP-/Ordner-Import** | Tray-Dateien per ZIP oder Ordner (Drag & Drop / Auswahl) importieren: validieren, in den Tray-Ordner übernehmen, in „Meine Sachen“ verwalten. | MUSS |
 
 ### 5.3 Store (Phase 2/3, experimentell)
 
 | ID | Use Case | Beschreibung | Priorität |
 |---|---|---|---|
-| UC-16 | **Store-Katalog** | Liste aller Packs des Stores mit Bild, Name, Typ, Preis, Pack-Code und Status („installiert“ / „kaufbar“). | SOLL |
+| UC-16 | **Store-Katalog** | Liste aller Packs des Stores mit Vorschaubild, Name, Typ, Preis, Pack-Code und Status („installiert“ / „kaufbar“). | SOLL |
 | UC-17 | **Kauf-Link** | „Kaufen“ öffnet die Store-Seite im Browser. | SOLL |
 | UC-18 | **Pack-Status** | Erkennen, welche Packs im Spielverzeichnis installiert sind (`EP01`, `GP01`, …), Abgleich mit Katalog. | SOLL |
 | UC-19 | **Kostenpflichtige Packs kostenlos laden** | Experimentell: Download nicht erworbener Packs über EA-CDN/Entitlement-Umgehung („DLC-Unlock“), Installation ins Spielverzeichnis, mit Backup und Warnung. Details §6.3. | KANN (RE) |
-| UC-20 | **Kostenlose Store-Inhalte** | Kostenlose Store-Objekte/Kits herunterladen und ins Spiel bringen (soweit technisch zugänglich). | KANN |
+| UC-20 | **Kostenlose Store-Inhalte** | Kostenlose Store-Objekte/Kits herunterladen und ins Spiel bringen (soweit technisch zugänglich). | SOLL |
 
 ### 5.4 Einstellungen (minimal)
 
@@ -248,6 +256,11 @@ einbetten. Falls Slint für Kartenlisten/Scroll-Performance nicht reicht: egui m
 - ZIP: `zip`; DB: `rusqlite` (bundled) **oder** JSON-Dateien (kleiner, einfacher) – Entscheidung im Spike
 - Fehler: `thiserror` (Bibliothek) + eigenes Diagnose-Modell; CLI: `clap`
 - Keine schweren Async-Runtimes nötig; Tokio nur falls reqwest es erzwingt (sonst `ureq` + Thread-Pool)
+- **DB: `rusqlite` (bundled)** – beschlossen (m00360); Schema-Migrationen von Anfang an.
+- **UI-Entscheidung offen (m00360): Spike in P0** – Slint vs. egui werden kurz gegeneinander
+  getestet (Start auf der VM ohne GPU-Treiber, Darstellung einer 50-Karten-Liste mit Bildern,
+  Scroll-Performance, EXE-Größe, Umlaute/Schriftgrößen, Aufwand für Karten-Layout). Danach
+  Entscheidung mit Messwerten; Slint ist Favorit wegen Software-Renderer, egui wegen UI-Flexibilität.
 
 **Paketierung:**
 - `Sims4Tray.exe` (statisch gelinkt bzw. `+crt-static`, `x86_64-pc-windows-msvc`; eine Datei).
@@ -360,8 +373,10 @@ DownloadJob
   progress, startedAt, finishedAt, error{code, message, retryable}
 ```
 
-Persistenz: SQLite (`data/library.db`), Schema-Version + Migrationen; Einstellungen in
-`data/settings.json`; Logs in `data/logs/` (max. 5 Dateien à 5 MB).
+Persistenz (beschlossen m00360): **SQLite** (`data/library.db`, `rusqlite` bundled) mit
+Schema-Version + Migrationen; Einstellungen in `data/settings.json`; Logs in `data/logs/`
+(max. 5 Dateien à 5 MB). Tabellen: `installed_items`, `item_files`, `packs`, `pack_files`,
+`history`, `thumbnails_cache`, `meta` (Schema-Version).
 
 ---
 
@@ -506,8 +521,10 @@ Ziel: **sofort merken, wenn EA etwas ändert** – nicht erst, wenn Oma vor eine
   300×200/591×394, Typen, ID-Remapping). Endgültiger In-Game-Test auf dem Spiel-PC des Nutzers.
 - **Oma-Test:** manuelles Skript „Person ohne Vorwissen“: Suche → Download → Fertigmeldung →
   „Meine Sachen“ → Löschen, jeweils ohne Hilfe.
-- **Abnahmekriterien MVP:** Lot/Haushalt/Raum per Suche und URL installierbar; „Meine Sachen“
-  listet/löscht/sichert; Canary-Suite grün; Oma-Test bestanden; auf frischer VM lauffähig;
+- **Abnahmekriterien MVP:** Lot/Haushalt/Raum per Suche und URL installierbar; Vorschaubilder
+  in Suche, Detail und „Meine Sachen“ sichtbar (inkl. Offline-Cache); „Meine Sachen“ listet alle
+  Inhalte (auch fremde, gekennzeichnet), löscht in den Papierkorb und sichert als ZIP;
+  ZIP-Import funktioniert; Canary-Suite grün; Oma-Test bestanden; auf frischer VM lauffähig;
   Release ≤ 15 MB.
 
 ---
@@ -516,9 +533,9 @@ Ziel: **sofort merken, wenn EA etwas ändert** – nicht erst, wenn Oma vor eine
 
 | Phase | Inhalt | Ergebnis |
 |---|---|---|
-| **P0 – Fundament (1–2 Wo.)** | Rust-Workspace; Tech-Spike Slint/Software-Renderer + `prost` + `reqwest`/`ureq` + `image`; Contract-/Canary-Suite mit Schema-Fingerprints; Fixtures; Windows-VM-Teststrecke. | Lauffähige ≤ 12 MB EXE, Protokoll-Port bewiesen, Canary rot bei simulierter Drift. |
-| **P1 – MVP Galerie (2–4 Wo.)** | Suche, Detail, URL-Eingabe, Download + Tray-Builder für **Lot/Haushalt/Raum**, Oma-UI, Tray-Installer, „Meine Sachen“ (Liste/Löschen/Backup), Pack-Warnung, Fehlermodell + Diagnose-UI. | Nutzbares Programm für den Alltag. |
-| **P2 – Komfort & Store (2–3 Wo.)** | Hashtag/Ersteller-Batch, Queue, Duplikate/Aufräumen, Store-Katalog + Pack-Status + Kauf-Links, Spielstart-Button, Update-Check. | Voller Galerie-Umfang + Store-Anzeige. |
+| **P0 – Fundament (1–2 Wo.)** | Rust-Workspace; **UI-Spike Slint vs. egui** (Start auf VM, 50-Karten-Liste mit Bildern, EXE-Größe) → Entscheidung; `prost`, `reqwest`/`ureq`, `image`, `rusqlite` (bundled); Contract-/Canary-Suite mit Schema-Fingerprints; Fixtures; Windows-VM-Teststrecke. | Lauffähige ≤ 12 MB EXE, Protokoll-Port bewiesen, Canary rot bei simulierter Drift, UI-Entscheid dokumentiert. |
+| **P1 – MVP Galerie (2–4 Wo.)** | Suche, Detail, URL-Eingabe, Download + Tray-Builder für **Lot/Haushalt/Raum**, Oma-UI, Vorschaubilder + Cache, Tray-Installer, „Meine Sachen“ (eine Liste inkl. fremder Inhalte, Löschen → Papierkorb, Backup/Restore, ZIP-Import), Pack-Warnung, Fehlermodell + Diagnose-UI. | Nutzbares Programm für den Alltag. |
+| **P2 – Komfort & Store (2–3 Wo.)** | Hashtag/Ersteller-Batch, Queue, Duplikate/Aufräumen, Store-Katalog (**Packs + kostenlose Store-Inhalte**) + Pack-Status + Kauf-Links, Spielstart-Button, Update-Check. | Voller Galerie-Umfang + Store-Anzeige. |
 | **P3 – Pack-Unlocker (RE, 2–4 Wo.)** | Experimenteller Download kostenpflichtiger Packs (CDN/Manifest/Entitlement), Installation mit Backup, Integritätsprüfung, Opt-in-Warnung. | „Kostenpflichtige Sachen kostenlos“ – soweit technisch haltbar. |
 | **P4 – Feinschliff** | Englisch, Barrierefreiheit, Installer-lose Auto-Updates (optional), Doku, Release-ZIP ≤ 15 MB, täglicher Canary in CI. | Release 1.0. |
 
@@ -532,30 +549,47 @@ Ziel: **sofort merken, wenn EA etwas ändert** – nicht erst, wenn Oma vor eine
 | Neue Galerie-API ändert Query-/Antwortformat | Mittel | Mittel | Adapter isoliert, Schema-Fingerprint-Vertragstests, Canary 1×/Tag, Endpunkt-Konfiguration. |
 | EA-Änderung wird zu spät bemerkt | Niedrig | Hoch | Canary-Suite (CI nightly + App-Selbstprüfung) mit lauten, eindeutigen Drift-Meldungen. |
 | Store-Packs nicht ohne Kauf ladbar | Mittel | Mittel (nur P3) | P3 als „experimentell“; P2 bleibt vollwertig. |
-| Rechtliche Beanstandung (ToS/Urheberrecht) | Mittel | Mittel | Nur clientseitig, keine Verteilung von Inhalten, Disclaimer, Nutzer entscheidet; Name ohne EA-Marken (Arbeitstitel). |
+| Rechtliche Beanstandung (ToS/Urheberrecht) | Mittel | Mittel | Nur clientseitig, keine Verteilung von Inhalten, Disclaimer, Nutzer entscheidet; Name „Sims 4 Content Manager“ nur beschreibend, kein EA-Logo, Hinweis „inoffiziell“. |
 | Protobuf-Portierung weicht ab | Niedrig | Hoch | Byte-Fixtures + Roundtrip-Tests gegen JS-Orakel. |
 | Tray-Dateien werden vom Spiel nicht erkannt (Spielversion) | Niedrig | Hoch | In-Game-Test beim Nutzer; Validator; Vergleich mit echtem Galerie-Download. |
 | Windows-Pfad-/OneDrive-Sonderfälle | Mittel | Mittel | KnownFolder-API, manuelle Auswahl, VM-Tests. |
 | Virenscanner/SmartScreen blockt unsigned EXE | Mittel | Mittel | Signatur (später), Hinweis in Doku, Release über GitHub. |
 
 **Annahmen:** EA-Galerie bleibt ohne Login öffentlich lesbar; Tray-Dateien sind mit
-Spielversionen kompatibel (Format ist spielintern); Windows-Zielrechner hat Internet;
-Test-VM `192.168.122.10` ist per SSH erreichbar (bestätigt: Windows 10 19044, User `Nico`).
+Spielversionen kompatibel (Format ist spielintern). Nutzer verwendet einen
+**lokale Spielinstallation**; Anspruch ist, dass alle gängigen lokale Spielinstallationen
+funktionieren (Format ist versionsunabhängig, Pack-Unlocker ggf. Installation-spezifisch).
+Windows-Zielrechner hat Internet; Test-VM `192.168.122.10` ist per SSH erreichbar (bestätigt:
+Windows 10 19044, User `Nico`, kein Spiel installiert).
 
 ---
 
-## 15. Offene Fragen
+## 15. Entscheidungen & offene Punkte
 
-1. Welche Spielversion/Spielversion nutzt der Nutzer? (beeinflusst Pack-Unlocker & Tray-Kompatibilität)
-2. Sollen fremde (nicht vom Programm installierte) Tray-Dateien standardmäßig angezeigt oder nur auf Wunsch gelistet werden?
-3. Löschen → Papierkorb (Standard) oder direkt endgültig (mit Option)?
-4. Store: nur Packs oder auch kostenlose Store-Objekte/Einzelinhalte?
-5. Update-Check: automatisch (online) oder nur manuell?
-6. Soll das Programm Tray-Dateien auch aus ZIPs importieren (z. B. von anderen Seiten)?
-7. Rechtsform/Name: „Sims4Tray“ ok, oder neutraler („Tray Manager“)?
-8. Genaue Pack-Quellen/Manifeste für P3 (Recherche-Spike nötig).
-9. UI-Framework: Slint (Software-Renderer, kleinste Binary) vs. egui/wgpu – Entscheidung im P0-Spike anhand VM-Test (keine GPU-Treiber) und Kartenlisten-Performance.
-10. Persistenz: `rusqlite` (bundled) vs. JSON-Dateien – Größen-/Komfortabwägung im P0-Spike.
+### 15.1 Beschlossen (m00358–m00368)
+
+| Thema | Entscheidung |
+|---|---|
+| Produktname | **Sims 4 Content Manager** |
+| Sprache/Stack | Rust; crate-basierte Architektur; Protobuf via `prost` |
+| UI-Framework | **Spike in P0** (Slint vs. egui), Entscheidung nach Messwerten auf der VM |
+| Persistenz | **SQLite** (`rusqlite` bundled) mit Migrationen |
+| Löschen | Standard **Papierkorb**; endgültig optional in Einstellungen |
+| Fremde Tray-Dateien | **Alle in einer Liste**, fremde sichtbar gekennzeichnet |
+| Vorschaubilder | Werden geladen, angezeigt und lokal gecacht (Karten, Detail, „Meine Sachen“) |
+| Store-Umfang | **Packs (EP/GP/SP/Kits) + kostenlose Store-Inhalte** |
+| ZIP-Import | **Ja** – ZIP/Ordner mit Tray-Dateien importieren und verwalten |
+| Spielinstallation | lokale Spielinstallation; Anspruch: alle gängigen Installationen |
+| Update-Check | Annahme (bis Widerspruch): 1×/Tag stiller Check + Hinweis, kein Auto-Install; zusätzlich Button in Einstellungen |
+
+### 15.2 Offen
+
+1. **UI-Framework** (Slint vs. egui): Entscheidung im P0-Spike (Start ohne GPU-Treiber auf VM, 50-Karten-Liste mit Bildern, Scroll-Performance, EXE-Größe).
+2. **Update-Check**: still täglich + Hinweis (Annahme) oder nur manuell?
+3. **Pack-Quellen/Manifeste für P3** (Recherche-Spike): konkrete CDN-/Manifest-URLs und Verhalten des lokale Spielinstallations.
+4. **Kostenlose Store-Inhalte**: genaue URLs/Formate der Einzelobjekte (Recherche-Spike in P2).
+5. **Rechtliches**: Disclaimer-Text und GPL-/MIT-Lizenzwahl für das Repo.
+6. **In-Game-Verifikation**: finaler Test der Tray-Dateien auf dem Spiel-PC des Nutzers (Kompatibilität mit lokalen Spielinstallationen).
 
 ---
 
