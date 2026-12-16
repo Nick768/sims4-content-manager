@@ -202,31 +202,19 @@ muss die Dateinamen, Header und Protobuf-Serialisierung **bitgleich** erzeugen (
 - **Duplikate:** gleicher `remote_id` (GUID) oder gleicher Name+Ersteller.
 - **Backup:** ZIP-Export mit Manifest; Restore überschreibt/ergänzt.
 
-### 6.5 Spielversion, Packs & Kompatibilitätswarnungen
+### 6.5 Spielversion anzeigen (ohne Kompatibilitätsprüfung)
 
-**Ziel:** Deutlich warnen, wenn ein Galerie-Objekt wahrscheinlich eine neuere Spielversion oder nicht installierte Packs benötigt.
+Ein Kompatibilitäts-Warnsystem (Mindestversionen pro Pack, Datums-Heuristik) wurde verworfen: Die Galerie-API liefert keine belastbare Mindest-Spielversion, die Ableitung aus einer gepflegten Pack-Tabelle wäre lückenhaft und würde eher verunsichern. Stattdessen zeigt das Programm die **installierte Spielversion** und die **erkannten Packs** klar an (Statusleiste + Einstellungen).
 
-**Ermittlung der installierten Spielversion (mehrere Quellen, erste erfolgreiche gewinnt):**
+**Ermittlung der installierten Spielversion (erste erfolgreiche Quelle gewinnt):**
 1. Manuelle Angabe in den Einstellungen (überschreibt alles; Notnagel, z. B. wenn nichts gefunden wird).
-2. `…/Electronic Arts/The Sims 4/GameVersion.txt` im Dokumente-Ordner (wird vom Spiel nach dem ersten Start geschrieben; auch bei Installationen vorhanden).
+2. `…/Electronic Arts/The Sims 4/GameVersion.txt` im Dokumente-Ordner (wird vom Spiel geschrieben; auch bei Installationen vorhanden).
 3. PE-Dateiversion (`VS_FIXEDFILEINFO`) von `Game/Bin/TS4_x64.exe` bzw. `TS4.exe` im Spielverzeichnis.
-4. Sonst „Version unbekannt“ – kein Blocker, aber Hinweis in UI und eingeschränkte Prüfung.
+4. Sonst „Version unbekannt“ – kein Blocker, nur Anzeige mit Hinweis auf manuelle Eingabe.
 
-**Ermittlung des Spielverzeichnisses:** manuelle Einstellung, `SIMS4_GAME_DIR`, Registry (`HKLM\SOFTWARE\WOW6432Node\Maxis\The Sims 4`, `…\EA Games\The Sims 4`, `HKCU\Software\Maxis\The Sims 4`), Steam-Bibliotheken (`appmanifest_1222670.acf`), übliche Standardpfade. Validierung: `Game/Bin/TS4_x64.exe` oder `Game/Bin/Packs` vorhanden.
+**Ermittlung des Spielverzeichnisses:** manuelle Einstellung, `SIMS4_GAME_DIR`, Registry (`HKLM\\SOFTWARE\\WOW6432Node\\Maxis\\The Sims 4`, `…\\EA Games\\The Sims 4`, `HKCU\\Software\\Maxis\\The Sims 4`), Steam-Bibliotheken (`appmanifest_1222670.acf`), übliche Standardpfade. Validierung: `Game/Bin/TS4_x64.exe` oder `Game/Bin/Packs` vorhanden.
 
-**Installierte Packs:** Ordner `Game/Bin/Packs/<CODE>` (EP/GP/SP/FP + Ziffern, nicht leer). Installation-Sonderfälle werden als „nicht erkannt“ behandelt, nie als sicher fehlend ohne Hinweis.
-
-**Datenbasis `data/pack_versions.json`** (Daten, kein Code; mit App-Updates oder manuell aktualisierbar):
-- `packs[CODE].min_version`: Mindest-Spielversion, in der das Pack/der zugehörige Patch erschienen ist,
-- `versions[]`: bekannte Spielversionen mit Erscheinungsdatum (Unix ms),
-- `latest_known`: aktuell bekannte neueste Version.
-
-**Warnstufen:**
-- `requires-newer-version` (stark, rot): benötigtes Pack hat laut Tabelle eine höhere Mindest-Spielversion als installiert (Vergleich x.y.z; 4. Stelle ignorieren). Text nennt Mindestversion, installierte Version und Pack.
-- `warning` (gelb): fehlende Packs (Liste mit Klarnamen + Code), oder Objekt-Uploaddatum liegt nach dem Erscheinungsdatum der installierten Version („Objekt ist neuer als deine Spielversion“).
-- `info` (blau/grau): Spielversion unbekannt, oder installierte Version älter als `latest_known`.
-
-**Anzeige:** Warnbanner sichtbar in der Objekt-Detailansicht und im Installationsdialog (Titel + betroffene Packs + installierte/benötigte Version); Installation bleibt möglich („Trotzdem installieren“), Bibliothek markiert das Item mit „benötigt evtl. neuere Version“.
+**Installierte Packs:** Ordner `Game/Bin/Packs/<CODE>` (EP/GP/SP/FP + Ziffern, nicht leer); Anzeige als Liste/Anzahl, ohne Warnungen.
 
 ---
 
