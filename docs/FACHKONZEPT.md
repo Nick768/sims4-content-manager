@@ -1,0 +1,601 @@
+# Fachkonzept: Sims 4 Galerie- & Store-Manager (Arbeitstitel „Sims4Tray“)
+
+| | |
+|---|---|
+| Version | 0.2 (Entwurf) |
+| Datum | 2026-12-16 |
+| Status | Zur Abstimmung |
+| Zielplattform | Windows 10/11 x64, portabel, **Rust** (eine kleine EXE, keine Runtime) |
+| Eingangsartefakt | `download.mjs` (CLI-Prototyp, RE-Ergebnisse) |
+
+---
+
+## 1. Vision
+
+Ein portables Windows-Programm, mit dem man **alles, was die Web-Galerie der Sims 4**
+(`https://www.ea.com/de/games/the-sims/the-sims-4/gallery`) anbietet, mit **einem Klick**
+herunterladen und ins Spiel bekommt – ohne EA-Login, ohne Launcher, ohne Konfiguration.
+Zusätzlich verwaltet es die installierten Tray-Inhalte (installieren, anzeigen, löschen,
+sichern) und bindet – soweit technisch möglich – den Store
+(`https://www.ea.com/de/games/the-sims/the-sims-4/store`) ein, inklusive des experimentellen
+Downloads kostenpflichtiger Packs ohne Kauf.
+
+**Leitbild:** „Oma öffnet die EXE, tippt einen Namen ein, drückt einen großen Knopf, startet
+Sims 4, und das Grundstück ist in ihrer Bibliothek.“
+
+Das vorhandene Node-Skript (`download.mjs`) ist nur **ein Baustein** (Referenz-Implementierung
+des Gallery-Resolvers und Tray-Builders). Das Gesamtprogramm besteht aus mehreren Modulen
+(siehe §7).
+
+---
+
+## 2. Zielgruppe & Personas
+
+| Persona | Beschreibung | Anforderungen |
+|---|---|---|
+| **Oma (Primär)** | Spielt Sims 4, versteht wenig Technik, nutzt eine lokale Spielinstallation auf einem normalen Windows-PC. | Null-Konfiguration, riesige Schaltflächen, ein Fenster, deutsche Sprache, keine Fachbegriffe, keine Login-Daten, keine Pfad-Auswahl nötig. |
+| **Power-User (Sekundär)** | Kennt die Galerie, lädt viele Lots/Haushalte, will Hashtags abgraben, Duplikate vermeiden, Tray aufräumen, Packs prüfen. | Suche mit Filtern, Batch-Queue, Sammlungen/Hashtag-Download, Historie, Tray-Manager, Export/Import. |
+| **RE-/Store-Nutzer (Tertiär)** | Will Store-Packs kostenlos bekommen. | Store-Katalog, Pack-Status, experimenteller Pack-Download, klare Warnhinweise. |
+
+---
+
+## 3. Abgrenzung / Nicht-Ziele
+
+- Kein EA-Account-Zwang, kein Online-Store-Kaufprozess (Kauf-Links öffnen Browser).
+- Kein Eingriff in die Spiel-EXE, keine Verteilung von Spielkopien, keine Spiel-Dateien werden verändert
+  (Ausnahme: optionaler Pack-Downloader, §6.3, schreibt in das Spielverzeichnis).
+- Keine eigene Server-Infrastruktur; alles läuft clientseitig.
+- Kein Support für macOS/Linux (nur Windows), keine Mobile-App.
+- Keine In-Game-Overlays, kein Mod-Konflikt-Manager für CC/Skripte (später denkbar).
+
+---
+
+## 4. Begriffe
+
+| Begriff | Bedeutung |
+|---|---|
+| **Galerie** | EA-Webseite mit von Nutzern hochgeladenen Lots, Haushalten und Räumen. |
+| **Store** | EA-Seite mit kostenpflichtigen Packs (EP/GP/SP/Kits) und kostenlosen Inhalten. |
+| **Item** | Eintrag der Galerie (Typ `lot`, `household`, `room`); identifiziert durch einen Base64-Slug. |
+| **Tray** | Ordner `Dokumente\Electronic Arts\The Sims 4\Tray` mit den Tray-Dateien, die das Spiel in „Meine Bibliothek“ anzeigt. |
+| **Tray-Paket** | Die zu einem Item gehörenden Dateien: `.trayitem` (Metadaten), Payload (`.blueprint`/`.householdbinary`/`.room`), Vorschaubilder (`.bpi`/`.rmi`). |
+| **Installieren** | Tray-Paket nach `Tray` schreiben. |
+| **Deinstallieren** | Die zu einem verwalteten Item gehörenden Tray-Dateien wieder entfernen. |
+| **Pack** | Erweiterungspack (EP), Gameplay-Pack (GP), Stuff-Pack (SP) oder Kit; identifiziert durch `packCode` (z. B. `EP01`). |
+| **Anforderung** | Item verlangt Packs (`requiredPacks`); fehlen sie, ist das Item im Spiel ggf. unvollständig. |
+
+---
+
+## 5. Use Cases (funktionale Anforderungen)
+
+### 5.1 Galerie
+
+| ID | Use Case | Beschreibung | Priorität |
+|---|---|---|---|
+| UC-01 | **Suchen** | Freitextsuche über die neue Galerie-API, optional Filter (Kategorie Haushalt/Lot/Raum, Pack, Sortierung, Hashtag, Ersteller). Ergebnisse als Karten mit Vorschaubild, Name, Ersteller, Typ, Größe. | MUSS |
+| UC-02 | **Detailansicht** | Großes Vorschaubild(er), Name, Beschreibung, Ersteller, Lot-Größe, benötigte Packs (mit Symbol, ob installiert), Typ, Downloadzahl. | MUSS |
+| UC-03 | **Ein-Klick-Installation** | „Herunterladen“ im Detail oder direkt auf der Karte: Download + Tray-Installation ohne weitere Schritte. Fortschritt und Erfolgsmeldung („Fertig! In deiner Bibliothek.“). | MUSS |
+| UC-04 | **Link einfügen** | Galerie-URL (Item, Profil, Hashtag) per Einfügen oder Drag-&-Drop → Item erkennen und anbieten. | MUSS |
+| UC-05 | **Galerie durchstöbern** | Startseite mit Kategorien (Neueste, Beliebteste, Trends) ohne Sucheingabe. | SOLL |
+| UC-06 | **Batch / Hashtag-Sammlung** | Mehrere Items markieren oder Hashtag-/Ersteller-Seite komplett herunterladen, mit Warteschlange und Abbruch. | SOLL |
+| UC-07 | **Duplikat-Erkennung** | Bereits installierte Items werden als „installiert“ markiert und nicht doppelt geschrieben. | MUSS |
+| UC-08 | **Pack-Prüfung** | Vor dem Download Warnung, wenn benötigte Packs fehlen; Liste der fehlenden Packs mit Namen. | SOLL |
+
+### 5.2 Tray-/Inhaltsverwaltung
+
+| ID | Use Case | Beschreibung | Priorität |
+|---|---|---|---|
+| UC-09 | **Installierte Inhalte anzeigen** | Liste aller über das Programm verwalteten (und optional aller im Tray gefundenen) Inhalte mit Vorschaubild, Name, Typ, Ersteller, Installationsdatum, Dateigröße, zugehörige Dateien. | MUSS |
+| UC-10 | **Löschen (Deinstallieren)** | Einzelne oder mehrere Inhalte entfernen – mit Bestätigung („Wirklich löschen?“), Papierkorb statt endgültigem Löschen (wiederherstellbar). Original-Tray-Dateien, die nicht vom Programm stammen, werden nur auf ausdrücklichen Wunsch angefasst. | MUSS |
+| UC-11 | **Aufräumen / Duplikate** | Doppelte Items (gleicher `remoteId`/Name) finden, verwaiste Dateien (Payload ohne `.trayitem` oder umgekehrt) anzeigen und bereinigen. | SOLL |
+| UC-12 | **Backup & Restore** | Kompletten Tray-Ordner oder ausgewählte Items als ZIP exportieren und wieder importieren. | SOLL |
+| UC-13 | **Tray-Ordner öffnen** | Schaltfläche öffnet den Tray-Ordner im Explorer (für Oma: „Ordner anzeigen“). | SOLL |
+| UC-14 | **Spielstatus prüfen** | Warnung, wenn Sims 4 läuft (Tray-Dateien sind dann ggf. gesperrt) → „Bitte Spiel schließen“. | MUSS |
+| UC-15 | **Installationsprotokoll** | Historie: was wann installiert/gelöscht, mit Quelle (Galerie-Link), Export als Text/JSON. | KANN |
+
+### 5.3 Store (Phase 2/3, experimentell)
+
+| ID | Use Case | Beschreibung | Priorität |
+|---|---|---|---|
+| UC-16 | **Store-Katalog** | Liste aller Packs des Stores mit Bild, Name, Typ, Preis, Pack-Code und Status („installiert“ / „kaufbar“). | SOLL |
+| UC-17 | **Kauf-Link** | „Kaufen“ öffnet die Store-Seite im Browser. | SOLL |
+| UC-18 | **Pack-Status** | Erkennen, welche Packs im Spielverzeichnis installiert sind (`EP01`, `GP01`, …), Abgleich mit Katalog. | SOLL |
+| UC-19 | **Kostenpflichtige Packs kostenlos laden** | Experimentell: Download nicht erworbener Packs über EA-CDN/Entitlement-Umgehung („DLC-Unlock“), Installation ins Spielverzeichnis, mit Backup und Warnung. Details §6.3. | KANN (RE) |
+| UC-20 | **Kostenlose Store-Inhalte** | Kostenlose Store-Objekte/Kits herunterladen und ins Spiel bringen (soweit technisch zugänglich). | KANN |
+
+### 5.4 Einstellungen (minimal)
+
+| ID | Use Case | Beschreibung | Priorität |
+|---|---|---|---|
+| UC-21 | **Tray-Pfad** | Automatisch erkennen (inkl. OneDrive-Dokumente, deutsches Windows); nur bei Bedarf manuell wählbar. | MUSS |
+| UC-22 | **Spielverzeichnis** | Automatisch suchen (Registry, Standardpfade), manuell wählbar (für Pack-Status). | SOLL |
+| UC-23 | **Sprache** | Deutsch (Standard), Englisch. | SOLL |
+
+---
+
+## 6. Funktionskonzept im Detail
+
+### 6.1 Datenfluss Galerie-Download
+
+```
+[Suche/URL] ──► Gallery-Connector ──► Item-Metadaten (slug, type)
+                    │
+                    ▼
+            TrayMetadata (alte API, Protobuf-JSON)
+                    │
+        ┌───────────┼────────────────┐
+        ▼           ▼                ▼
+  Payload (.dat)  Thumbnails     Pack-Prüfung
+        │           │
+        ▼           ▼
+   Tray-Builder (Protobuf, Header, Konvertierung, ID-Remapping)
+        │
+        ▼
+   Tray-Paket (Dateiliste im Temp-Ordner)
+        │
+        ▼
+   Tray-Installer (Spiel geschlossen? Pfad? Duplikat? Backup?) ──► Tray-Ordner
+        │
+        ▼
+   Manifest/Verwaltungsdatenbank (SQLite/JSON) ──► Inhaltsverwaltung (UC-09..15)
+```
+
+**Quellen (verifiziert am 2026-12-16):**
+
+- Suche: `GET https://drop-api.ea.com/ugx/the-sims-4/list-items?locale=en&search=<q>`
+  → `data.items[]` mit `slug`, `name`, `type`, `thumbnailUrl`, `downloadsCount`, `favouritesCount`, `creatorName`.
+- Filter: `GET https://drop-api.ea.com/ugx/the-sims-4/filters?locale=de` → Kategorien, Sortierungen, 100 Packs (`packCode`, `displayName`, `packType`).
+- Detail: `GET https://drop-api.ea.com/ugx/the-sims-4/item/{urlenc(slug)}` (inkl. `requiredPacks`, `images`, `typeDetails`).
+- Tray-Metadaten: `GET https://thesims-api.ea.com/api/gallery/v1/sims/{urlenc(slug)}` (Protobuf-JSON).
+- Payload: `GET http://sims4cdn.ea.com/content-prod.ts4/prod/{folder}/{GUID}.dat`
+  - `GUID` = Base64-Slug dekodiert, als Hex-UUID (Großbuchstaben, mit Bindestrichen).
+  - `folder` = 32-Bit-Hash über die GUID-Zeichenkette (FNV-ähnlich: `h=2166136261; h += (h<<1)+(h<<4)+(h<<7)+(h<<8)+(h<<24); h ^= c`; `folder = '0x' + hex(h % 10000)`, 8-stellig).
+  - Muss in exakter 32-Bit-JS-Semantik nachgebaut werden (Referenz: `download.mjs`, `getFolder()`).
+- Vorschaubilder: `https://athena.thesims.com/v2/images/{type-1}/{folder}/{GUID}/{NN}.jpg`.
+- Bekannte Grenzen: Die neue Galerie liefert **keinen** Download-Link; die Tray-Dateien werden clientseitig aus Metadaten + Payload rekonstruiert (Reverse-Engineering-Stand). Die alte Galerie-API (`thesims-api.ea.com`) bleibt nötig und kann jederzeit wegbrechen → Fallback-Strategien (§10).
+
+**Unterstützte Item-Typen:** Lots (`EXCHANGE_BLUEPRINT`), Haushalte (`EXCHANGE_HOUSEHOLD`), Räume (`EXCHANGE_ROOM`). Alle drei Typen müssen gebaut, getestet und in der UI gleich behandelt werden (Räume: `.room` + `.rmi`).
+
+### 6.2 Tray-Dateiformat (Spezifikation)
+
+| Datei | Inhalt |
+|---|---|
+| `0x00000002!0x{id16}.trayitem` | 8-Byte-Prefix (4×`0x00` + `uint32LE` Länge) + `EA.Sims4.Network.TrayMetadata` (Protobuf). `id` = Zufalls-`uint64` je Installation. |
+| `0x00000000!0x{id16}.blueprint` / `.room` / `.householdbinary` | 4 Byte Version (`1`) + `uint32LE` Länge + Payload. |
+| Haushalt | Zusätzlich Haushalts-Payload mit remappten Sim-/Familien-IDs (`sim_id`, `significant_other`, `genealogy.family_relations`) und `hhi`/`sgi`-Dateien. |
+| `0x{gruppe}!0x{id16}.bpi` / `.rmi` | Vorschaubilder: Gruppe `2` = 300×200; Gruppe `3` = 591×394; weitere Bilder `3 + (1<<(4*type))*(i-1)`. |
+
+Quelle der Regeln: `download.mjs` (aus dem Userscript von nrksu1tan/Anadius). Der Tray-Builder
+muss die Dateinamen, Header und Protobuf-Serialisierung **bitgleich** erzeugen (Fixture-Tests, §12).
+
+### 6.3 Store & kostenpflichtige Packs
+
+**Phase 2 – Store-Katalog (Machbarkeit hoch):**
+- Store-Seite ist eine Next.js-App (wie die Galerie); Pack-Daten lassen sich aus den Build-Daten bzw. einer Store-API ziehen. Der Galerie-Filter liefert bereits 100 Packs mit `packCode`.
+- Anzeige im Programm mit Kauf-Links; kein Login nötig.
+- Pack-Status durch Scannen des Spielverzeichnisses (Ordner `EP01`, `GP01`, `SP01`, Kits usw.) und ggf. Registry/Manifest.
+
+**Phase 3 – kostenpflichtige Packs kostenlos (Machbarkeit mittel, rechtlich heikel):**
+- Ziel: fehlende Packs ohne Kauf laden und installieren.
+- Technische Hypothesen (zu verifizieren):
+  1. Pack-Dateien liegen auf EA-CDN (`sims4cdn.ea.com` / Pack-Manifeste), URLs/Manifeste sind in der Spielinstallation bzw. in Update-Paketen enthalten.
+  2. Entitlement-Prüfung erfolgt im Spiel/Launcher; lokale Spielinstallationn prüfen häufig gar nicht → Dateien ablegen genügt („Unlocker“-Ansatz).
+  3. Alternativ: Manifest-/Entitlement-Endpunkte (EA-App/Store) mit bestehendem Account abfragen und die Inhalte ohne Kauf-Entitlement laden.
+- Umsetzung: Downloader mit Resume, Integritätsprüfung (Größen/Hashes aus Manifest), Installation ins Spielverzeichnis (neben `EP01`…), Backup/„Reparieren“, Pack-Status aktualisieren.
+- **Risiken:** rechtliche Grauzone (ToS), CDN-/Schema-Änderungen, Spielinstallation-spezifische Pfade, Spielupdate bricht Unlock. Deshalb: eigenes, klar als **experimentell** gekennzeichnetes Modul, Opt-in, niemals Pflicht für Galerie-Funktionen.
+- Fallback, falls nicht machbar: nur Katalog + Kauf-Link + Pack-Status (Phase 2 bleibt nutzbar).
+
+### 6.4 Tray-/Inhaltsverwaltung
+
+- **Verwaltungsdatenbank:** lokale SQLite (oder JSON) im Programmordner `data/`. Pro Installation: `install_id`, `source_type` (gallery/store), `slug`, `remote_id`, `name`, `creator`, `item_type`, `installed_at`, `files[]`, `required_packs[]`, `source_url`, `payload_sha256`, `thumbnail_path`, `status`.
+- **Erkennung fremder Dateien:** Tray-Dateien, die nicht in der DB stehen, werden als „nicht verwaltet“ gelistet (Name aus `.trayitem`-Metadaten lesbar), damit der Nutzer nichts verliert; Löschen nur nach Bestätigung.
+- **Löschen:** Dateien in den Papierkorb (Windows-API) + DB-Eintrag entfernen; „Wiederherstellen“ aus Papierkorb nur über Explorer möglich (Hinweis).
+- **Import:** Es gibt keine offizielle Doku, welche Tray-Dateien zusammengehören → Erkennung über gemeinsame `id` im Dateinamen (`0x…!0x{id}.ext`). Gleiche ID = ein Item. Das ist das Zuordnungskriterium für Installieren/Anzeigen/Löschen.
+- **Duplikate:** gleicher `remote_id` (GUID) oder gleicher Name+Ersteller.
+- **Backup:** ZIP-Export mit Manifest; Restore überschreibt/ergänzt.
+
+---
+
+## 7. Systemarchitektur
+
+### 7.1 Schichten
+
+```
+┌────────────────────────────────────────────────────────────┐
+│ UI (Windows, deutsch, Oma-tauglich)                        │
+│  Start · Suche/Entdecken · Downloads · Meine Inhalte · Store│
+└───────────────────────┬────────────────────────────────────┘
+                        │ (MVVM / Commands)
+┌───────────────────────▼────────────────────────────────────┐
+│ Application Core (Orchestrierung, Queue, Settings, Logging)│
+│  DownloadJob · InstallService · LibraryService · StoreSvc  │
+└───┬───────────────┬───────────────┬───────────────┬────────┘
+    │               │               │               │
+┌───▼────┐  ┌───────▼──────┐  ┌─────▼──────┐  ┌─────▼────────┐
+│Gallery │  │ Tray Builder │  │ Tray       │  │ Store / Pack │
+│Connector│ │ + Protobuf   │  │ Installer  │  │ Connector    │
+│+Resolver│ │ + Image      │  │ + Library  │  │ + Unlocker   │
+│        │  │   Processing │  │   DB       │  │              │
+└───┬────┘  └───────┬──────┘  └─────┬──────┘  └─────┬────────┘
+    │               │               │               │
+   HTTP          Protobuf       Dateisystem      HTTP/FS
+```
+
+### 7.2 Technologieauswahl
+
+**Entscheidung: Rust** (User-Vorgabe, m00325). Begründung: kleinste portable EXE, keine Runtime,
+keine WebView-Abhängigkeit, speichersicher, sehr gute Test-/Fehlerkultur (typisierte Fehler,
+`thiserror`/`miette`, Contract-Tests). Der JS-Prototyp bleibt als **Referenz und Test-Orakel**
+(`download.mjs` + Fixtures) im Repo.
+
+| Option | Größe (Release) | Abhängigkeiten | Bewertung |
+|---|---|---|---|
+| **Rust + Slint (Software-Renderer)** | **~5–10 MB EXE, ZIP ≤ 15 MB** | keine (kein WebView2, keine GPU nötig → läuft auch in der Test-VM ohne Grafiktreiber) | **Empfohlen** |
+| Rust + egui/eframe (wgpu/glow) | ~8–15 MB | GPU-Treiber bzw. DX12/WARP; auf nackter VM riskanter | Alternative, wenn Slint-UI zu unflexibel |
+| Tauri 2 (Rust-Core + Web-UI) | ~10–20 MB | **WebView2-Runtime** nötig (Win10 nicht garantiert) → nicht „alles dabei“ | verworfen |
+| C#/.NET 8 WPF self-contained | 70–100 MB | keine Runtime, aber groß | verworfen (Platz) |
+| Electron portable | 150–250 MB | Node/Chromium eingebettet | verworfen (Platz) |
+
+**UI-Framework:** Slint (deklarative `.slint`-Dateien, Software-Renderer, große Schriften,
+Bilder, Fortschrittsbalken). Schrift mit vollständigem deutschen Zeichensatz (Umlaute, ß)
+einbetten. Falls Slint für Kartenlisten/Scroll-Performance nicht reicht: egui mit wgpu
+(WARP-Fallback) evaluieren.
+
+**Crates (Größenbudget beachten):**
+- HTTP: `reqwest` + `rustls` (kein OpenSSL; Wurzelzertifikate eingebettet) oder `ureq` (kleiner)
+- Protobuf: `prost` (Schema aus `bundle.min.json` als `.proto` generiert; `protoc` im Build)
+- Bilder: `image` (JPEG dekodieren/skalieren/zuschneiden; ggf. `zune-jpeg`/`jpeg-encoder` für kleinere Binary)
+- ZIP: `zip`; DB: `rusqlite` (bundled) **oder** JSON-Dateien (kleiner, einfacher) – Entscheidung im Spike
+- Fehler: `thiserror` (Bibliothek) + eigenes Diagnose-Modell; CLI: `clap`
+- Keine schweren Async-Runtimes nötig; Tokio nur falls reqwest es erzwingt (sonst `ureq` + Thread-Pool)
+
+**Paketierung:**
+- `Sims4Tray.exe` (statisch gelinkt bzw. `+crt-static`, `x86_64-pc-windows-msvc`; eine Datei).
+- Daneben nur `data/` (Einstellungen, Verwaltungs-DB, Logs, Cache) – wird beim ersten Start angelegt.
+- Kein Installer, keine Admin-Rechte, keine Registry-Schreibzugriffe (nur lesen), keine Runtime.
+- Release als `Sims4Tray-portable.zip` (Ziel ≤ 15 MB), lauffähig von USB-Stick.
+
+**Größenbudget (NFR):** EXE ≤ 12 MB, Release-ZIP ≤ 15 MB, RAM im Leerlauf ≤ 120 MB,
+dauerhafte Daten (DB+Logs) ≤ 5 MB ohne Cache, Cache optional löschbar.
+
+### 7.3 Module (Verantwortlichkeiten)
+
+| Modul | Aufgabe |
+|---|---|
+| `Gallery.Connector` | Suche, Filter, Detail (neue API), URL-Parsing (Item/Profil/Hashtag), HTTP-Client mit Retry/Backoff, Caching. |
+| `Gallery.Resolver` | Slug → GUID → Payload-URL/Thumbnails; Abruf der Tray-Metadaten (alte API); Typ-Erkennung. |
+| `Tray.Protobuf` | Schema (`TrayMetadata`, `FamilyData`, …) aus `bundle.min.json`; Parse/Serialize mit Defaults/Enums/Long-Semantik wie im JS-Prototyp. |
+| `Tray.Builder` | Erzeugt Tray-Dateien (Header, Dateinamen, ID-Remapping, Thumbnails schneiden/skalieren). |
+| `Tray.Installer` | Tray-Pfad-Erkennung (inkl. OneDrive/Deutsch), Spiel-Prozessprüfung, Dateien schreiben (atomar), Papierkorb-Löschen, Backup/Restore. |
+| `Library.Manager` | Verwaltungs-DB, „Meine Inhalte“, Duplikate, verwaiste Dateien, Historie. |
+| `Store.Connector` | Pack-Katalog, Bilder, Preise, Kauf-Links; Pack-Erkennung im Spielverzeichnis. |
+| `Pack.Unlocker` | Phase 3: Pack-Download/Installation, Manifeste, Integritätsprüfung, Backup. |
+| `Core` | Settings, Logging (rotierend, deutsch), Queue, Fortschritt/Abbruch, Fehlertypen. |
+| `UI` | Fenster, Navigationsleiste, Karten, Detail, Queue-Flyout, Inhaltsverwaltung, Store-Tab, Dialoge. |
+
+---
+
+## 8. Benutzeroberfläche (Oma-tauglich)
+
+**Grundregeln:** ein Fenster, große Schrift (≥ 16 pt, skaliert), große Schaltflächen (≥ 48 px),
+maximal 2 Ebenen Navigation, keine Fachbegriffe („Installieren“, „Löschen“, „Meine Sachen“),
+deutsche Klartexte, Farben mit starkem Kontrast, Tastaturbedienung optional, alles per Maus
+erreichbar, jede Aktion mit sichtbarer Rückmeldung.
+
+**Fensteraufbau:**
+```
+┌─────────────────────────────────────────────────────────────┐
+│  Sims 4 Sachen                    [Galerie] [Meine Sachen]  │
+│                                                 [Store] [⚙] │
+├─────────────────────────────────────────────────────────────┤
+│  ┌───────────────────────────────────────────┐  [ Suchen ]  │
+│  │  Was möchtest du finden?   (große Lupe)   │              │
+│  └───────────────────────────────────────────┘  Filter ▾    │
+│                                                             │
+│  Kategorien:  (Alles) (Häuser) (Haushalte) (Zimmer)        │
+│  Sortierung:  Neueste · Beliebteste · Trends               │
+│                                                             │
+│  ┌───────────┐ ┌───────────┐ ┌───────────┐                  │
+│  │ Bild      │ │ Bild      │ │ Bild      │                  │
+│  │ Name      │ │ Name      │ │ Name      │                  │
+│  │ von X     │ │ von X     │ │ von X     │                  │
+│  │ [Laden]   │ │ [Öffnen]  │ │ [Laden]   │                  │
+│  └───────────┘ └───────────┘ └───────────┘                  │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**Ablauf für Oma (Happy Path):**
+1. EXE doppelklicken → Fenster öffnet, Tray-Ordner automatisch erkannt, kleine Statuszeile: „Alles bereit. Dein Sims-4-Ordner wurde gefunden.“
+2. Suchbegriff tippen (z. B. „Weihnachten“) → Karten erscheinen.
+3. Auf „Herunterladen“ drücken → großer Fortschrittsbalken + Texte („Bild wird geladen …“, „Wird installiert …“).
+4. Fertigmeldung mit großem grünen Haken: **„Fertig! Starte Sims 4 und schau in deine Bibliothek.“** Button „Sims 4 starten“ (falls Spielpfad bekannt) und „Weiter stöbern“.
+5. Bei Fehlern: verständlicher Satz + „Nochmal versuchen“-Button („Das Internet hat gerade nicht geantwortet. Nochmal versuchen?“).
+
+**Tab „Meine Sachen“ (Inhaltsverwaltung):**
+- Liste/Kacheln aller installierten Inhalte (verwaltet + fremd), Suche, Filter nach Typ.
+- Je Eintrag: Bild, Name, Ersteller, Typ, Größe, Datum, Status „Installiert“.
+- Aktionen: **Löschen** (mit Bestätigung „Wirklich löschen? Der Inhalt verschwindet aus deiner Bibliothek.“), „Ordner zeigen“, „Als ZIP sichern“.
+- Kopfzeile: „Alle als ZIP sichern“, „Doppelte finden“, „Kaputte/verwaiste Dateien prüfen“.
+- Gesperrte Dateien (Spiel läuft) → Hinweis „Bitte schließe zuerst Sims 4.“
+
+**Tab „Store“ (Phase 2/3):**
+- Pack-Kacheln mit Bild, Name, Typ, Preis, Status „Installiert“ / „Nicht installiert“.
+- Buttons: „Im Browser öffnen“ (Kauf), bei Phase 3 zusätzlich „Kostenlos laden (experimentell)“ mit Warnhinweis.
+- Klarer Hinweis: „Experimentell – kann bei Updates nicht mehr funktionieren.“
+
+**Erster Start:** keine Wizard-Seite; nur automatische Pfaderkennung. Wenn kein Tray-Ordner
+gefunden wird: eine große Frage mit „Ordner suchen“-Knopf und verständlicher Erklärung.
+
+---
+
+## 9. Datenmodell (Auszug)
+
+```
+GalleryItem
+  slug (b64), guid, remoteId, name, description, creatorName, creatorId,
+  itemType (lot|household|room), sizeX, sizeZ, lotType, bedrooms, baths,
+  thumbnailUrl, imageUrls[], downloadsCount, favouritesCount,
+  requiredPacks[{packCode, displayName, packType, installed?}],
+  sourceUrl, fetchedAt
+
+TrayArtifact
+  id (uint64, neu je Installation), group, extension, fileName, bytes, sha256
+
+InstalledItem
+  installId, remoteId, slug, name, creatorName, itemType,
+  installedAt, trayPath, files[TrayArtifact], requiredPacks[],
+  sourceType (gallery|store|manual), sourceUrl, origin (app|foreign),
+  packCodesUsed[], notes
+
+Pack
+  packCode, displayName, packType, storeUrl, imageUrl, price,
+  installedInGame (bool), installedByApp (bool), files[]
+
+Settings
+  locale, trayPath, gamePath, theme/largeUi, maxParallelDownloads,
+  keepBackups, storeEnabled, experimentalPackDownloadEnabled
+
+DownloadJob
+  jobId, item, state (queued|resolving|downloading|building|installing|done|failed|cancelled),
+  progress, startedAt, finishedAt, error{code, message, retryable}
+```
+
+Persistenz: SQLite (`data/library.db`), Schema-Version + Migrationen; Einstellungen in
+`data/settings.json`; Logs in `data/logs/` (max. 5 Dateien à 5 MB).
+
+---
+
+## 10. Fehlerbehandlung, Diagnose & API-Drift-Erkennung
+
+### 10.1 Fehlermodell (sehr aussagekräftige Meldungen)
+
+Jeder Fehler ist ein typisierter Datensatz `AppError` mit stabilen Codes:
+
+```
+AppError {
+  code:        "E-GAL-004"            // stabil, dokumentiert, testbar
+  title:       "Die Galerie antwortet anders als erwartet"   // Oma-Text, deutsch
+  user_action: "Bitte aktualisiere das Programm oder versuche es später nochmal."
+  detail:      "Feld 'data.items[0].slug' fehlt (Pfad: $.data.items[0]); HTTP 200; Content-Type application/json; Body-Snippet: {...}"
+  context:     { endpoint, http_status, content_type, elapsed_ms, url*, response_snippet, schema_path }
+  retryable:   bool
+  report_id:   "20261216-211500-a3f9"   // Korrelation mit Logdatei
+  hint:        "Endpoint-Konfiguration data/endpoints.json prüfen"
+}
+```
+
+Regeln:
+- UI zeigt **title + user_action** groß und verständlich, „Mehr Details“ öffnet `detail/context` mit
+  „Bericht kopieren“-Knopf (Text für Bugreport).
+- Jede Meldung nennt: **was** passiert ist, **wo** (Host/Endpoint/Pfad), **was erwartet wurde**,
+  **was stattdessen kam** (Status, Content-Type, erstes Body-Snippet, JSON-Pfad des abweichenden Feldes).
+- Fehlercode-Präfixe: `E-NET` (Netz), `E-GAL` (Galerie-API), `E-TRAY` (Build/Format),
+  `E-FS` (Dateisystem/Pfad/Spiel läuft), `E-STORE`, `E-PACK`, `E-INT` (interne Fehler).
+- Kein Fehler ohne Kontext: jede Netzwerk-/Parse-Fehlstelle reicht Endpoint + Status + Pfad weiter
+  (`map_err` mit `.with_context()`), nie nackte Strings.
+- Logdatei `data/logs/app-YYYYMMDD.log` enthält dieselbe `report_id` + vollständigen Kontext.
+
+### 10.2 API-Drift-Erkennung (Canary/Contract-Tests)
+
+Ziel: **sofort merken, wenn EA etwas ändert** – nicht erst, wenn Oma vor einem leeren Fenster sitzt.
+
+1. **Vertragstests gegen Live-Endpunkte** (`cargo test --features live` / `sims4tray --selftest --live`):
+   - Suche: Antwort enthält `data.items[]`; jedes Item hat `slug`, `type`, `name`, `thumbnailUrl`;
+     Suchtreffer für bekannte Slugs (z. B. Christmas Train) müssen gefunden werden.
+   - Filter: Kategorien `household|lot|room`, Sortierungen, `packs[]` mit `packCode`.
+   - Detail: `requiredPacks`, `images`, `typeDetails` vorhanden.
+   - Alte Tray-Metadaten-API: Pflichtfelder (`remoteId`, `type`, `name`, `metadata.bpMetadata.sizeX/sizeZ`,
+     Thumbnail-Anzahl) vorhanden; Protobuf decodiert; `type` ist bekannter Enum-Wert.
+   - Payload-CDN: GET liefert 200, 8-Byte-Header valide, Länge == Header-Länge, Payload nicht leer,
+     optional Magic/Struktur-Prüfung.
+   - Thumbnail-CDN: 200, JPEG, Dimensionen 300×200 bzw. 591×394 (Format-Invariante).
+   - **Schema-Fingerprint:** erwartete Feldmengen je Endpoint (Snapshot in `tests/contracts/*.json`).
+     Neue/verschwundene Felder sind Drift: Test schlägt fehl mit „EA-API-Drift: Feld X neu / Y fehlt an
+     Pfad $...“ und zeigt Diff. Getrennt nach `breaking` (Pflichtfeld weg/Typ geändert) und `info`
+     (neues Feld). `breaking` = rot, `info` = warnen.
+2. **Laufzeit-Selbstprüfung:** vor dem ersten Download je Sitzung (oder 1×/Tag) ein schneller
+   Canary-Check (Suche + ein Detail + HEAD auf Payload). Bei Drift: nicht-kryptische Meldung mit
+   Code + „Bericht kopieren“, Betrieb im Offline-/Cache-Modus statt Absturz.
+3. **Externer Wächter:** CI-Workflow (täglich) bzw. `sims4tray --selftest --live --json`, damit man
+   EA-Änderungen vor dem nächsten Release sieht. Ausgabe maschinenlesbar + Kurzbericht.
+4. **Endpunkt-Konfiguration:** alle Hosts/Pfade/Query-Parameter in `data/endpoints.json` (mit
+   eingebauten Defaults, Overrides möglich) → Notfall-Fix ohne neues Binary.
+5. **Fixtures statt Live-Zwang:** aufgezeichnete Antworten (JSON/Protobuf/JPEG) in `tests/fixtures/`
+   halten die Tests offline reproduzierbar; Live-Tests prüfen nur den Vertrag.
+
+### 10.3 Randfälle
+
+| Fall | Verhalten |
+|---|---|
+| Item gelöscht/privat (404) | Meldung „Dieser Inhalt ist nicht mehr in der Galerie.“, Karte ausblenden. |
+| Payload-URL nicht auflösbar | Fallback: Metadaten/Detail-API nutzen, Fehler melden; kein halbes Paket installieren. |
+| Alte Metadaten-API weg | Fallback-Kette: (a) neue Detail-API, (b) Item-Bilder als Thumbnails, (c) minimales TrayMetadata selbst bauen; als „eingeschränkt“ markieren; Update-Hinweis. |
+| Alte Suche/Filter weg | Suche über `/ugx/.../list-items`; Filter lokal aus `/filters`. |
+| Rate-Limit/Netzwerkfehler | Retry mit Backoff (3×), Fortsetzen bei Abbruch, verständliche Meldung. |
+| Thumbnail fehlt/kaputt | Platzhalterbild; Download nicht abbrechen, wenn Kern-Payload da ist. |
+| Tray-Datei schon vorhanden | Duplikat-Erkennung über `remoteId`; Standard „überspringen“, Option „ersetzen“. |
+| Sims 4 läuft | Dateien gesperrt → freundlicher Hinweis, Queue pausiert. |
+| OneDrive-Dokumente / abweichender Pfad | Tray-Pfad-Suche über KnownFolders + `OneDrive\Dokumente` + Registry; manuelle Auswahl als Fallback. |
+| Kein Tray-Ordner vorhanden | Anlegen anbieten (bzw. Pfad wählen). |
+| Spiel nicht installiert (Test-VM) | Galerie-Suche/Download/Verwaltung funktionieren vollständig; Hinweis „Spielordner nicht gefunden – nur Galerie-Modus“. |
+| Spiel-Update ändert Formate | Schema-Validierung; betroffene Jobs mit klarer Meldung abbrechen; Update-Check (optional). |
+| Pfadlängen > 260 / Sonderzeichen | Kurze Temp-Pfade, Unicode-fähige Dateinamen, kein Verlass auf MAX_PATH. |
+
+---
+
+## 11. Nicht-funktionale Anforderungen
+
+| ID | Anforderung |
+|---|---|
+| NFR-01 | **Portabilität:** läuft von USB-Stick/Ordner ohne Installation, ohne Adminrechte, ohne separate Runtime; alle Abhängigkeiten im Release enthalten. |
+| NFR-02 | **Windows:** Windows 10 21H2+ und Windows 11, x64 (arm64 optional). |
+| NFR-03 | **Kein Login:** Galerie-Funktionen ohne EA-Konto; keine Zugangsdaten speichern. |
+| NFR-04 | **Bedienbarkeit:** Oma-Test: Eine Person ohne Technikkenntnisse schafft Suche→Installation in ≤ 3 Klicks und ≤ 60 s ohne Hilfe. |
+| NFR-05 | **Barrierefreiheit:** Schrift skalierbar, Kontrast ≥ 4.5:1, Fokus sichtbar, Tooltips, keine rein farbliche Info, Screenreader-Grundlabels. |
+| NFR-06 | **Performance:** Suche < 2 s (netzabhängig), Installation eines Lots < 10 s bei guter Verbindung, UI bleibt reaktionsfähig (async). |
+| NFR-07 | **Robustheit:** atomare Installation (erst Temp, dann Move); bei Fehler keine halben Items im Tray; Wiederaufnahme nach Absturz. |
+| NFR-08 | **Datenminimierung:** keine Telemetrie, keine Cloud, keine Konten; Netzwerk nur zu EA-/CDN-Hosts und optional Update-Check. |
+| NFR-09 | **Nachvollziehbarkeit:** Logdatei mit Zeitstempeln, Fehlercodes, Request-URLs (ohne Tokens). |
+| NFR-10 | **Aktualisierbarkeit:** Endpunkt-Konfiguration austauschbar (JSON-Konfig + Overrides), damit API-Änderungen ohne Code-Release möglich sind. |
+| NFR-11 | **Größe:** EXE ≤ 12 MB, Release-ZIP ≤ 15 MB, RAM im Leerlauf ≤ 120 MB. Keine Runtime/WebView-Abhängigkeit. |
+| NFR-12 | **Lizenzen:** nur kompatible Open-Source-Abhängigkeiten; Drittanbieter-Hinweise im Programm. |
+| NFR-13 | **Drift-Erkennung:** Jede EA-Schnittstelle hat einen Vertragstest mit Schema-Fingerprint; Abweichungen brechen den Test mit exaktem Pfad/Diff und stabilem Fehlercode; Canary auch ohne Developer-PC auf der Test-VM ausführbar (`--selftest --live`). |
+| NFR-14 | **Diagnosierbarkeit:** Jeder Fehler liefert Code, Oma-Text, Handlungsanweisung, technischen Kontext (Endpoint, Status, Content-Type, JSON-Pfad, Body-Snippet) und `report_id`; „Bericht kopieren“ in der UI. |
+
+---
+
+## 12. Teststrategie
+
+### 12.1 Offline-Tests (jeder Commit, schnell, deterministisch)
+- **Unit-Tests:** Hash-/GUID-Berechnung, Protobuf-Parse/Serialize (Roundtrip), Dateinamen-/Gruppenlogik,
+  URL-Parser, Pack-Erkennung, Fehlermapping (jeder Fehlercode hat Titel + Aktion).
+- **Golden-/Fixture-Tests:** echte Items (Lot, Haushalt, Raum) aus der Galerie in `tests/fixtures/`
+  (JSON, Protobuf, JPEG, Payload); erzeugte Tray-Dateien gegen Referenz vergleichen (deterministische
+  Teile bytegleich, IDs normalisiert). Der JS-Prototyp dient als Orakel.
+- **Contract-Parser-Tests:** Fixtures werden mit strikten Vertragsregeln geprüft – fehlt ein Feld,
+  wird das Pfad + erwarteter Typ + Soll/Ist gemeldet (`EA-API-Drift`-Format, §10.2).
+- **UI-Logik-Tests:** Zustandsmaschine der Queue, Duplikat-/Papierkorb-Logik, Pfaderkennung.
+
+### 12.2 Live-Contract-/Canary-Tests (erkennen EA-Änderungen sofort)
+- Aufruf: `cargo test --features live` bzw. `Sims4Tray.exe --selftest --live --json` (auch auf der VM).
+- Prüft **alle** genutzten EA-Schnittstellen: Suche, Filter, Detail, alte Tray-Metadaten,
+  Payload-CDN, Thumbnail-CDN (siehe §10.2) – inkl. bekannter Test-Slugs und Format-Invarianten
+  (JPEG-Dimensionen, Header-Längen, Enum-Werte).
+- **Schema-Fingerprint** je Endpoint (Feldmengen/Typen) gegen `tests/contracts/*.json`; jede Abweichung
+  ergibt einen lesbaren Diff:
+  `DRIFT [breaking] detail: Feld 'requiredPacks' fehlt (Pfad $.requiredPacks); HTTP 200; Body-Snippet …`.
+- **CI:** täglicher Nightly-Job (GitHub Actions/cron) + manueller Lauf; Fehlschlag = sofortige Sichtbarkeit.
+- **Laufzeit-Canary** in der App (1×/Tag bzw. vor dem ersten Download): bei Drift klare Meldung mit
+  Code + „Bericht kopieren“, Betrieb über Cache/Offline statt Absturz.
+- **Exit-Codes:** `0` ok, `10` Drift breaking, `11` Netzfehler, `12` Format/Invariante; JSON-Bericht
+  mit `endpoint`, `status`, `content_type`, `schema_path`, `expected`, `actual`, `snippet`, `elapsed_ms`.
+
+### 12.3 Windows-VM & Abnahme
+- Testsystem `ssh nico@192.168.122.10`: Windows 10 19044, User `Nico`, **kein Spiel installiert**,
+  kein .NET/Node vorinstalliert (bestätigt). Das Spiel ist für die Tests nicht nötig: wir prüfen
+  Programm, Pfade, simulierten Tray-Ordner, Netzwerk und Canary.
+- Prüfungen auf der VM:
+  1. EXE-Start ohne Runtime/WebView (Portabilität, reine Software-Rendering-UI),
+  2. Größe (EXE/ZIP) und RAM-Verbrauch,
+  3. `--selftest --live` (Canary) und Fehlerbericht-Ausgabe,
+  4. Galerie-Suche/Download/„Meine Sachen“ gegen einen angelegten Tray-Ordner
+     (`Dokumente\Electronic Arts\The Sims 4\Tray`), inkl. Löschen → Papierkorb, Backup/Restore,
+     Duplikate, Spiel-nicht-gefunden-Modus,
+  5. Deinstallation = Ordner löschen, keine Reste außerhalb.
+- **Test ohne Spiel:** Tray-Dateien per Validator prüfen (Protobuf-Felder, Längen, Thumbnails
+  300×200/591×394, Typen, ID-Remapping). Endgültiger In-Game-Test auf dem Spiel-PC des Nutzers.
+- **Oma-Test:** manuelles Skript „Person ohne Vorwissen“: Suche → Download → Fertigmeldung →
+  „Meine Sachen“ → Löschen, jeweils ohne Hilfe.
+- **Abnahmekriterien MVP:** Lot/Haushalt/Raum per Suche und URL installierbar; „Meine Sachen“
+  listet/löscht/sichert; Canary-Suite grün; Oma-Test bestanden; auf frischer VM lauffähig;
+  Release ≤ 15 MB.
+
+---
+
+## 13. Meilensteine / Roadmap
+
+| Phase | Inhalt | Ergebnis |
+|---|---|---|
+| **P0 – Fundament (1–2 Wo.)** | Rust-Workspace; Tech-Spike Slint/Software-Renderer + `prost` + `reqwest`/`ureq` + `image`; Contract-/Canary-Suite mit Schema-Fingerprints; Fixtures; Windows-VM-Teststrecke. | Lauffähige ≤ 12 MB EXE, Protokoll-Port bewiesen, Canary rot bei simulierter Drift. |
+| **P1 – MVP Galerie (2–4 Wo.)** | Suche, Detail, URL-Eingabe, Download + Tray-Builder für **Lot/Haushalt/Raum**, Oma-UI, Tray-Installer, „Meine Sachen“ (Liste/Löschen/Backup), Pack-Warnung, Fehlermodell + Diagnose-UI. | Nutzbares Programm für den Alltag. |
+| **P2 – Komfort & Store (2–3 Wo.)** | Hashtag/Ersteller-Batch, Queue, Duplikate/Aufräumen, Store-Katalog + Pack-Status + Kauf-Links, Spielstart-Button, Update-Check. | Voller Galerie-Umfang + Store-Anzeige. |
+| **P3 – Pack-Unlocker (RE, 2–4 Wo.)** | Experimenteller Download kostenpflichtiger Packs (CDN/Manifest/Entitlement), Installation mit Backup, Integritätsprüfung, Opt-in-Warnung. | „Kostenpflichtige Sachen kostenlos“ – soweit technisch haltbar. |
+| **P4 – Feinschliff** | Englisch, Barrierefreiheit, Installer-lose Auto-Updates (optional), Doku, Release-ZIP ≤ 15 MB, täglicher Canary in CI. | Release 1.0. |
+
+---
+
+## 14. Risiken & Annahmen
+
+| Risiko | Wahrscheinlichkeit | Auswirkung | Gegenmaßnahme |
+|---|---|---|---|
+| EA ändert/entfernt alte `thesims-api`-Endpunkte | Mittel | Hoch | Fallback-Kette (§10), Endpunkt-Konfiguration, schnelle Updates. |
+| Neue Galerie-API ändert Query-/Antwortformat | Mittel | Mittel | Adapter isoliert, Schema-Fingerprint-Vertragstests, Canary 1×/Tag, Endpunkt-Konfiguration. |
+| EA-Änderung wird zu spät bemerkt | Niedrig | Hoch | Canary-Suite (CI nightly + App-Selbstprüfung) mit lauten, eindeutigen Drift-Meldungen. |
+| Store-Packs nicht ohne Kauf ladbar | Mittel | Mittel (nur P3) | P3 als „experimentell“; P2 bleibt vollwertig. |
+| Rechtliche Beanstandung (ToS/Urheberrecht) | Mittel | Mittel | Nur clientseitig, keine Verteilung von Inhalten, Disclaimer, Nutzer entscheidet; Name ohne EA-Marken (Arbeitstitel). |
+| Protobuf-Portierung weicht ab | Niedrig | Hoch | Byte-Fixtures + Roundtrip-Tests gegen JS-Orakel. |
+| Tray-Dateien werden vom Spiel nicht erkannt (Spielversion) | Niedrig | Hoch | In-Game-Test beim Nutzer; Validator; Vergleich mit echtem Galerie-Download. |
+| Windows-Pfad-/OneDrive-Sonderfälle | Mittel | Mittel | KnownFolder-API, manuelle Auswahl, VM-Tests. |
+| Virenscanner/SmartScreen blockt unsigned EXE | Mittel | Mittel | Signatur (später), Hinweis in Doku, Release über GitHub. |
+
+**Annahmen:** EA-Galerie bleibt ohne Login öffentlich lesbar; Tray-Dateien sind mit
+Spielversionen kompatibel (Format ist spielintern); Windows-Zielrechner hat Internet;
+Test-VM `192.168.122.10` ist per SSH erreichbar (bestätigt: Windows 10 19044, User `Nico`).
+
+---
+
+## 15. Offene Fragen
+
+1. Welche Spielversion/Spielversion nutzt der Nutzer? (beeinflusst Pack-Unlocker & Tray-Kompatibilität)
+2. Sollen fremde (nicht vom Programm installierte) Tray-Dateien standardmäßig angezeigt oder nur auf Wunsch gelistet werden?
+3. Löschen → Papierkorb (Standard) oder direkt endgültig (mit Option)?
+4. Store: nur Packs oder auch kostenlose Store-Objekte/Einzelinhalte?
+5. Update-Check: automatisch (online) oder nur manuell?
+6. Soll das Programm Tray-Dateien auch aus ZIPs importieren (z. B. von anderen Seiten)?
+7. Rechtsform/Name: „Sims4Tray“ ok, oder neutraler („Tray Manager“)?
+8. Genaue Pack-Quellen/Manifeste für P3 (Recherche-Spike nötig).
+9. UI-Framework: Slint (Software-Renderer, kleinste Binary) vs. egui/wgpu – Entscheidung im P0-Spike anhand VM-Test (keine GPU-Treiber) und Kartenlisten-Performance.
+10. Persistenz: `rusqlite` (bundled) vs. JSON-Dateien – Größen-/Komfortabwägung im P0-Spike.
+
+---
+
+## 16. Anhang A: Referenz-Implementierung & Repo-Struktur
+
+```
+sims4-gallery-downloader/
+├─ docs/
+│  └─ FACHKONZEPT.md          ← dieses Dokument
+├─ reference/                 ← JS-Prototyp als Orakel
+│  ├─ download.mjs
+│  └─ bundle.min.json
+├─ Cargo.toml                 ← Rust-Workspace
+├─ crates/
+│  ├─ core/                   ← Fehlermodell, Settings, Logging, Queue
+│  ├─ gallery/                ← Suche, Filter, Detail, Resolver, Tray-Metadaten
+│  ├─ tray/                   ← Protobuf (prost), Builder, Installer, Library-DB
+│  ├─ store/                  ← Pack-Katalog, Pack-Status, Unlocker (P3)
+│  └─ ui/                     ← Slint-UI + bin `Sims4Tray`
+├─ tests/
+│  ├─ fixtures/               ← aufgezeichnete Antworten, Referenz-Tray-Dateien
+│  └─ contracts/              ← Schema-Fingerprints (JSON) je Endpoint
+├─ .github/workflows/         ← ci.yml (offline) + canary.yml (nightly live)
+├─ README.md
+└─ .gitignore
+```
+
+**Verifizierte Endpunkte (Stand 2026-12-16):** siehe §6.1 und `README.md`.
+**Bekannte Item-Slugs (Testdaten):** Christmas Train `ARZh7dhuQVWca0c6gcf2UQ==`,
+Coffee & Arts `csZO/uMcRsOZhcG8ulHRyA==`, Holly Jolly Advent Market `L4YHIu6zTXKdTYV5EDrDAQ==`,
+The North Pole `MmvCcBzvQYalV1O7D8jc2g==`, Gingerbread Castle `0aGd2kNCQpCkW/xGuM/TuQ==`.
+
+## 17. Anhang B: Glossar für UI-Texte (Oma-tauglich)
+
+| Technisch | UI-Text |
+|---|---|
+| Item | Inhalt / Sache |
+| Installieren | Herunterladen (und in deine Bibliothek legen) |
+| Deinstallieren | Löschen |
+| Tray | Sims-4-Ordner (Bibliothek) |
+| Required Packs | Dafür brauchst du diese Erweiterungen |
+| Queue | Warteschlange / „Wird geladen“ |
+| Store Pack | Erweiterung |
