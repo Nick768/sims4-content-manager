@@ -1,0 +1,6 @@
+[package]
+name = "sims4cm-tray"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+sims4cm-core = { path = "../core" }
