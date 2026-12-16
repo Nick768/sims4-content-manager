@@ -1,4 +1,4 @@
-# Sims 4 Galerie-Downloader (Prototyp) & Gesamtkonzept
+# Sims 4 Content Manager – Fachkonzept & Prototyp
 
 Dieses Repo enthält den funktionierenden CLI-Prototypen zum Herunterladen von
 Galerie-Inhalten (Lots, Haushalte, Räume) als Sims-4-Tray-Dateien und das
