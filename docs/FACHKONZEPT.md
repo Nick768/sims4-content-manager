@@ -456,6 +456,19 @@ Ziel: **sofort merken, wenn EA etwas ändert** – nicht erst, wenn Oma vor eine
 | Spiel-Update ändert Formate | Schema-Validierung; betroffene Jobs mit klarer Meldung abbrechen; Update-Check (optional). |
 | Pfadlängen > 260 / Sonderzeichen | Kurze Temp-Pfade, Unicode-fähige Dateinamen, kein Verlass auf MAX_PATH. |
 
+### 10.4 Update-Check (beschlossen m00391)
+
+- Quelle: öffentliches GitHub-Repo **https://github.com/Nick768/sims4-content-manager**,
+  Update-Erkennung über `GET https://api.github.com/repos/Nick768/sims4-content-manager/releases/latest`
+  (Version aus `tag_name`, z. B. `v1.2.0`), Vergleich mit der eingebauten Version (SemVer).
+- Verhalten: beim Start max. **1×/Tag** still prüfen (Zeitstempel in `data/settings.json`),
+  Timeout kurz (3 s), Fehler still ignorieren (offline blockiert nichts). Bei neuer Version:
+  kleiner, unaufdringlicher Hinweis „Neue Version verfügbar (vX.Y.Z)“ mit „Im Browser öffnen“
+  (Release-Seite) – **kein Auto-Install**.
+- Zusätzlich Button „Nach Updates suchen“ in den Einstellungen + `--check-update` für CLI/Tests.
+- Datenschutz: nur ein unauthentifizierter GET auf `api.github.com`; keine Nutzerdaten.
+- Veröffentlichung: Releases mit `Sims4ContentManager-portable.zip`, Tag `vX.Y.Z`, Release-Notes.
+
 ---
 
 ## 11. Nicht-funktionale Anforderungen
@@ -580,16 +593,15 @@ Windows 10 19044, User `Nico`, kein Spiel installiert).
 | Store-Umfang | **Packs (EP/GP/SP/Kits) + kostenlose Store-Inhalte** |
 | ZIP-Import | **Ja** – ZIP/Ordner mit Tray-Dateien importieren und verwalten |
 | Spielinstallation | lokale Spielinstallation; Anspruch: alle gängigen Installationen |
-| Update-Check | Annahme (bis Widerspruch): 1×/Tag stiller Check + Hinweis, kein Auto-Install; zusätzlich Button in Einstellungen |
+| Update-Check | **Beschlossen (m00391):** 1×/Tag stiller Check via GitHub Releases API + Hinweis, kein Auto-Install; zusätzlich Button in den Einstellungen |
 
 ### 15.2 Offen
 
 1. **UI-Framework** (Slint vs. egui): Entscheidung im P0-Spike (Start ohne GPU-Treiber auf VM, 50-Karten-Liste mit Bildern, Scroll-Performance, EXE-Größe).
-2. **Update-Check**: still täglich + Hinweis (Annahme) oder nur manuell?
-3. **Pack-Quellen/Manifeste für P3** (Recherche-Spike): konkrete CDN-/Manifest-URLs und Verhalten des lokale Spielinstallations.
-4. **Kostenlose Store-Inhalte**: genaue URLs/Formate der Einzelobjekte (Recherche-Spike in P2).
-5. **Rechtliches**: Disclaimer-Text und GPL-/MIT-Lizenzwahl für das Repo.
-6. **In-Game-Verifikation**: finaler Test der Tray-Dateien auf dem Spiel-PC des Nutzers (Kompatibilität mit lokalen Spielinstallationen).
+2. **Pack-Quellen/Manifeste für P3** (Recherche-Spike): konkrete CDN-/Manifest-URLs und Verhalten des lokale Spielinstallations.
+3. **Kostenlose Store-Inhalte**: genaue URLs/Formate der Einzelobjekte (Recherche-Spike in P2).
+4. **Rechtliches**: Disclaimer-Text und GPL-/MIT-Lizenzwahl für das Repo.
+5. **In-Game-Verifikation**: finaler Test der Tray-Dateien auf dem Spiel-PC des Nutzers (Kompatibilität mit lokalen Spielinstallationen).
 
 ---
 

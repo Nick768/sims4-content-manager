@@ -1,5 +1,7 @@
 # Sims 4 Content Manager – Fachkonzept & Prototyp
 
+Öffentliches Repo: https://github.com/Nick768/sims4-content-manager
+
 Dieses Repo enthält den funktionierenden CLI-Prototypen zum Herunterladen von
 Galerie-Inhalten (Lots, Haushalte, Räume) als Sims-4-Tray-Dateien und das
 Fachkonzept für das portable Windows-Programm.
