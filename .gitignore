@@ -1,5 +1,7 @@
 /data/
 /target/
+/spike/target/
 /tmp/
 *.tmp
 *.log
+/dist/

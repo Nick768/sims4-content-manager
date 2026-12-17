@@ -2,5 +2,15 @@
 name = "sims4cm-cli"
 version.workspace = true
 edition.workspace = true
+
+[[bin]]
+name = "sims4cm"
+path = "src/main.rs"
+
 [dependencies]
 sims4cm-core = { path = "../core" }
+sims4cm-gallery = { path = "../gallery" }
+sims4cm-tray = { path = "../tray" }
+sims4cm-store = { path = "../store" }
+clap.workspace = true
+serde_json.workspace = true

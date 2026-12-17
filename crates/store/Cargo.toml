@@ -2,5 +2,12 @@
 name = "sims4cm-store"
 version.workspace = true
 edition.workspace = true
+
 [dependencies]
 sims4cm-core = { path = "../core" }
+sims4cm-gallery = { path = "../gallery" }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+hex = "0.4"
+zip.workspace = true

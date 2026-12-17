@@ -1,0 +1,23 @@
+[package]
+name = "sims4cm-ui"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "Sims4ContentManager"
+path = "src/main.rs"
+
+[dependencies]
+sims4cm-core = { path = "../core" }
+sims4cm-gallery = { path = "../gallery" }
+sims4cm-tray = { path = "../tray" }
+sims4cm-store = { path = "../store" }
+slint = { version = "1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-2"] }
+serde.workspace = true
+serde_json.workspace = true
+rfd = "0.15"
+arboard = { version = "3", default-features = false }
+ureq.workspace = true
+
+[build-dependencies]
+slint-build = "1.19.1"

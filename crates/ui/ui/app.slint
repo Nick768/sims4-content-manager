@@ -1,0 +1,1569 @@
+// Sims 4 Content Manager – Slint-Oberfläche (deutsch, Oma-tauglich).
+// Wird mit `slint_build::compile` übersetzt; alle Daten kommen aus der
+// Rust-Schicht (worker.rs), die UI bleibt jederzeit reaktionsfähig.
+import { LineEdit, ScrollView } from "std-widgets.slint";
+
+global Theme {
+    out property <color> bg: #f4efe5;
+    out property <color> panel: #ffffff;
+    out property <color> ink: #23211c;
+    out property <color> muted: #6b6257;
+    out property <color> border: #e3d9c8;
+    out property <color> green: #245c43;
+    out property <color> green-soft: #e3efe7;
+    out property <color> amber: #9a5b12;
+    out property <color> amber-soft: #fbeed9;
+    out property <color> red: #a83232;
+    out property <color> red-soft: #f8e3e1;
+    out property <color> sand: #ebe3d3;
+}
+
+export struct GalleryCard {
+    slug: string,
+    title: string,
+    creator: string,
+    kind: string,
+    meta: string,
+    thumb: image,
+    thumb_key: string,
+    installed: bool,
+    selected: bool,
+}
+
+export struct GalleryRow {
+    items: [GalleryCard],
+}
+
+export struct PackItem {
+    name: string,
+    kind: string,
+    status: string,
+    ok: bool,
+}
+
+export struct ContentItem {
+    key: string,
+    title: string,
+    creator: string,
+    kind: string,
+    meta: string,
+    badge: string,
+    managed: bool,
+    thumb: image,
+    selected: bool,
+    files: string,
+}
+
+export struct StoreItem {
+    code: string,
+    title: string,
+    kind: string,
+    price: string,
+    status: string,
+    installed: bool,
+    image: image,
+    url: string,
+}
+
+export struct QueueItem {
+    title: string,
+    status: string,
+    state: int,
+}
+
+export struct FilterPack {
+    code: string,
+    name: string,
+    kind: string,
+}
+
+export struct DuplicateItem {
+    key: string,
+    title: string,
+    meta: string,
+}
+
+export struct HistoryItem {
+    when: string,
+    action: string,
+    name: string,
+    detail: string,
+}
+
+export struct ValidationItem {
+    title: string,
+    status: string,
+    ok: bool,
+    detail: string,
+}
+
+component AppButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> danger: false;
+    in property <bool> quiet: false;
+    in property <bool> enabled: true;
+    in property <bool> compact: false;
+    callback clicked();
+
+    height: root.compact ? 40px : 50px;
+    min-width: root.compact ? 88px : 120px;
+    border-radius: root.compact ? 9px : 12px;
+    background: !root.enabled ? Theme.sand
+        : root.danger ? (touch.pressed ? #8a2727 : touch.has-hover ? #b93b3b : Theme.red)
+        : root.primary ? (touch.pressed ? #194431 : touch.has-hover ? #2d6e50 : Theme.green)
+        : root.quiet ? (touch.pressed ? Theme.sand : touch.has-hover ? #e8dfcf : Colors.transparent)
+        : (touch.pressed ? #e3d9c8 : touch.has-hover ? #f3ecdf : Theme.panel);
+    border-width: (root.primary || root.danger || root.quiet) ? 0px : 1px;
+    border-color: Theme.border;
+
+    Text {
+        text: root.label;
+        font-size: root.compact ? 15px : 18px;
+        font-weight: 600;
+        color: !root.enabled ? #9d9588 : (root.primary || root.danger) ? #ffffff : Theme.ink;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        width: 100%;
+        height: 100%;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+component Chip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+    height: 42px;
+    min-width: 82px;
+    border-radius: 21px;
+    background: root.active ? Theme.green : (touch.has-hover ? #e8dfcf : Theme.panel);
+    border-width: root.active ? 0px : 1px;
+    border-color: Theme.border;
+    Text {
+        text: root.label;
+        font-size: 16px;
+        font-weight: root.active ? 700 : 500;
+        color: root.active ? #ffffff : Theme.ink;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        width: 100%;
+        height: 100%;
+        padding-left: 8px;
+        padding-right: 8px;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component TextInput inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <length> font-size: 19px;
+    callback accepted();
+    callback edited(string);
+    height: 54px;
+    border-radius: 12px;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: field.has-focus ? Theme.green : Theme.border;
+
+    field := LineEdit {
+        x: 14px; y: 0px;
+        width: root.width - 28px;
+        height: root.height;
+        text: root.text;
+        placeholder-text: root.placeholder;
+        font-size: root.font-size;
+        edited(t) => { root.text = t; root.edited(t); }
+        accepted(t) => { root.accepted(); }
+    }
+}
+
+component Badge inherits Rectangle {
+    in property <string> label;
+    in property <bool> good: false;
+    in property <bool> warn: false;
+    in property <bool> bad: false;
+    height: 28px;
+    min-width: 64px;
+    border-radius: 8px;
+    background: root.bad ? Theme.red-soft : root.warn ? Theme.amber-soft : Theme.green-soft;
+    Text {
+        text: root.label;
+        font-size: 13px;
+        font-weight: 700;
+        color: root.bad ? Theme.red : root.warn ? Theme.amber : Theme.green;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        width: 100%;
+        height: 100%;
+        padding-left: 8px;
+        padding-right: 8px;
+    }
+}
+
+component Thumb inherits Rectangle {
+    in property <image> image;
+    in property <string> placeholder: "Bild";
+    clip: true;
+    border-radius: 12px;
+    background: #e9e1d1;
+    if root.image.width > 0 : Image {
+        source: root.image;
+        width: 100%;
+        height: 100%;
+        image-fit: cover;
+    }
+    if root.image.width == 0 : VerticalLayout {
+        alignment: center;
+        spacing: 4px;
+        Text {
+            text: "🖼";
+            font-size: 34px;
+            horizontal-alignment: center;
+            color: #8e8372;
+        }
+        Text {
+            text: root.placeholder;
+            font-size: 13px;
+            color: #8e8372;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+component HeaderButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+    min-width: 116px;
+    height: 54px;
+    border-radius: 14px;
+    background: root.active ? #ffffff : (touch.has-hover ? #2e6d52 : Colors.transparent);
+    Text {
+        text: root.label;
+        font-size: 18px;
+        font-weight: root.active ? 700 : 600;
+        color: root.active ? Theme.green : #ffffff;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        width: 100%;
+        height: 100%;
+        padding-left: 14px;
+        padding-right: 14px;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component CardView inherits Rectangle {
+    in property <GalleryCard> card;
+    callback open();
+    callback download();
+    callback toggle-select();
+
+    height: 318px;
+    border-radius: 16px;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 4px;
+    drop-shadow-offset-y: 1px;
+    drop-shadow-color: #00000010;
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+
+        Rectangle {
+            height: 154px;
+            border-radius: 12px;
+            clip: true;
+            Thumb {
+                image: card.thumb;
+                placeholder: card.kind;
+                width: 100%;
+                height: 100%;
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open(); }
+            }
+            if card.installed : Rectangle {
+                x: 8px; y: 8px;
+                height: 30px; width: 96px;
+                border-radius: 9px;
+                background: Theme.green;
+                Text {
+                    text: "✓ Schon drin";
+                    color: #ffffff; font-size: 13px; font-weight: 700;
+                    horizontal-alignment: center; vertical-alignment: center;
+                    width: 100%; height: 100%;
+                }
+            }
+            Rectangle {
+                x: parent.width - 44px; y: 8px;
+                height: 34px; width: 34px;
+                border-radius: 17px;
+                background: card.selected ? Theme.green : #ffffffdd;
+                border-width: 1px; border-color: card.selected ? Theme.green : Theme.border;
+                Text {
+                    text: card.selected ? "✓" : "+";
+                    font-size: 20px; font-weight: 700;
+                    color: card.selected ? #ffffff : Theme.muted;
+                    horizontal-alignment: center; vertical-alignment: center;
+                    width: 100%; height: 100%;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-select(); }
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 3px;
+            height: 74px;
+            Text {
+                text: card.title;
+                font-size: 19px;
+                font-weight: 700;
+                color: Theme.ink;
+                wrap: word-wrap;
+                max-height: 48px;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: "von " + card.creator;
+                font-size: 15px;
+                color: Theme.muted;
+                overflow: elide;
+            }
+            Text {
+                text: card.kind + " · " + card.meta;
+                font-size: 13px;
+                color: Theme.muted;
+                overflow: elide;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            height: 44px;
+            AppButton {
+                label: card.installed ? "Öffnen" : "Herunterladen";
+                primary: !card.installed;
+                compact: true;
+                horizontal-stretch: 1;
+                clicked => { card.installed ? root.open() : root.download(); }
+            }
+            AppButton {
+                label: "Details";
+                compact: true;
+                clicked => { root.open(); }
+            }
+        }
+    }
+}
+
+export component App inherits Window {
+    title: "Sims 4 Content Manager";
+    width: 1000px;
+    height: 700px;
+    background: Theme.bg;
+    default-font-family: "Segoe UI";
+    default-font-size: 16px;
+
+    // Navigation & Status
+    in-out property <int> page: 0;
+    in-out property <string> status-text: "Alles bereit.";
+    in-out property <int> status-kind: 0; // 0 ok, 1 fehler, 2 info
+    in-out property <string> game-version-text: "Spielversion wird geprüft …";
+    in-out property <string> tray-status-text: "Sims-4-Ordner wird geprüft …";
+    in-out property <string> app-version: "0.1.0";
+    in-out property <bool> tray-found: true;
+    in-out property <bool> game-found: false;
+
+    // Galerie
+    in-out property <string> query-text;
+    in-out property <string> link-text;
+    in-out property <bool> show-link-dialog: false;
+    in-out property <int> sort-index: 0;
+    in-out property <int> type-index: 0;
+    in-out property <string> active-pack-name: "Alle Packs";
+    in-out property <bool> show-pack-filter: false;
+    in-out property <[FilterPack]> filter-packs;
+    in-out property <[GalleryRow]> cards-rows;
+    in-out property <bool> searching: false;
+    in-out property <bool> has-more: false;
+    in-out property <bool> show-detail: false;
+    in-out property <string> detail-slug;
+    in-out property <string> detail-title;
+    in-out property <string> detail-creator;
+    in-out property <string> detail-kind;
+    in-out property <string> detail-description;
+    in-out property <string> detail-meta;
+    in-out property <image> detail-image1;
+    in-out property <image> detail-image2;
+    in-out property <image> detail-image3;
+    in-out property <[PackItem]> detail-packs;
+    in-out property <bool> detail-installed: false;
+    in-out property <string> detail-download-label: "Herunterladen";
+    in-out property <bool> detail-has-missing-packs: false;
+    in-out property <string> detail-pack-summary: "";
+
+    // Queue / Fortschritt
+    in-out property <[QueueItem]> queue-items;
+    in-out property <bool> busy: false;
+    in-out property <string> busy-text;
+    in-out property <float> busy-fraction: 0.0;
+    in-out property <bool> batch-running: false;
+    in-out property <int> gallery-selected-count: 0;
+
+    // Meine Sachen
+    in-out property <string> content-query;
+    in-out property <int> content-type-index: 0;
+    in-out property <[ContentItem]> content-items;
+    in-out property <int> content-selected-count: 0;
+    in-out property <int> content-total-count: 0;
+    in-out property <[DuplicateItem]> duplicate-items;
+    in-out property <bool> show-duplicates: false;
+    in-out property <[HistoryItem]> history-items;
+    in-out property <bool> show-history: false;
+    in-out property <[ValidationItem]> validation-items;
+    in-out property <bool> show-validation: false;
+    in-out property <string> validation-summary;
+
+    // Store
+    in-out property <[StoreItem]> store-items;
+    in-out property <bool> store-loading: false;
+    in-out property <string> store-status: "";
+    in-out property <bool> show-store-confirm: false;
+    in-out property <string> store-confirm-code: "";
+    in-out property <string> store-confirm-name: "";
+
+    // Dialoge
+    in-out property <bool> show-success: false;
+    in-out property <string> success-title: "Fertig!";
+    in-out property <string> success-text: "Starte Sims 4 und schau in deine Bibliothek.";
+    in-out property <bool> show-error: false;
+    in-out property <string> error-title;
+    in-out property <string> error-action;
+    in-out property <string> error-detail;
+    in-out property <string> error-code;
+    in-out property <string> error-report-id;
+    in-out property <bool> error-retryable: false;
+    in-out property <bool> show-delete-confirm: false;
+    in-out property <string> delete-label: "";
+    in-out property <string> delete-path-text; // "ausgewählt" oder Eintragsname
+    in-out property <string> settings-tray-text;
+    in-out property <string> settings-game-text;
+    in-out property <string> settings-version-text;
+    in-out property <int> settings-locale-index: 0;
+    in-out property <bool> settings-delete-to-trash: true;
+    in-out property <string> settings-game-status;
+    in-out property <string> update-status: "";
+    in-out property <string> update-url: "";
+    in-out property <bool> update-available: false;
+
+    callback nav(int);
+    callback query-edited(string);
+    callback do-search();
+    callback load-more();
+    callback sort-changed(int);
+    callback type-changed(int);
+    callback open-pack-filter();
+    callback close-pack-filter();
+    callback pick-pack(string, string);
+    callback clear-pack-filter();
+    callback open-detail(string);
+    callback close-detail();
+    callback download-detail();
+    callback download-card(string);
+    callback toggle-gallery-select(string);
+    callback batch-selected();
+    callback batch-all-search();
+    callback cancel-batch();
+    callback open-link();
+    callback close-link();
+    callback link-edited(string);
+    callback submit-link();
+    callback retry-last();
+    callback close-error();
+    callback copy-report(string);
+    callback close-success();
+    callback launch-game();
+
+    callback content-query-edited(string);
+    callback content-type-changed(int);
+    callback content-refresh();
+    callback content-toggle(string);
+    callback content-select-all();
+    callback content-select-none();
+    callback content-delete-selected();
+    callback content-delete-key(string);
+    callback confirm-delete();
+    callback cancel-delete();
+    callback content-backup-selected();
+    callback content-backup-all();
+    callback content-duplicates();
+    callback dup-delete(string);
+    callback dup-delete-all();
+    callback dup-close();
+    callback content-history();
+    callback history-close();
+    callback history-export();
+    callback content-validate();
+    callback validation-close();
+    callback content-import-zip();
+    callback content-import-folder();
+    callback content-open-tray();
+
+    callback store-load();
+    callback store-open-url(string);
+    callback store-install(string, string);
+    callback store-confirm-install();
+    callback store-cancel-install();
+    callback store-close();
+
+    callback settings-browse-tray();
+    callback settings-browse-game();
+    callback settings-save();
+    callback settings-check-update();
+    callback open-update-url();
+    callback settings-open-logs();
+    callback drop-file(string);
+
+    // ---------- Rahmen ----------
+    VerticalLayout {
+        Rectangle {
+            height: 92px;
+            background: Theme.green;
+            HorizontalLayout {
+                padding-left: 26px;
+                padding-right: 26px;
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 0px;
+                    min-width: 220px;
+                    Text {
+                        text: "Sims 4 Sachen";
+                        font-size: 30px;
+                        font-weight: 800;
+                        color: #ffffff;
+                    }
+                    Text {
+                        text: "Dein Content-Manager";
+                        font-size: 14px;
+                        color: #cfe3d6;
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; background: Colors.transparent; }
+                HeaderButton { label: "Galerie"; active: root.page == 0; clicked => { root.nav(0); } }
+                HeaderButton { label: "Meine Sachen"; active: root.page == 1; clicked => { root.nav(1); } }
+                HeaderButton { label: "Store"; active: root.page == 2; clicked => { root.nav(2); } }
+                HeaderButton { label: "⚙ Einstellungen"; active: root.page == 3; clicked => { root.nav(3); } }
+            }
+        }
+
+        Rectangle {
+            height: 40px;
+            background: root.status-kind == 1 ? Theme.red-soft : (#e8e0d1);
+            HorizontalLayout {
+                padding-left: 26px;
+                padding-right: 26px;
+                spacing: 12px;
+                Text {
+                    text: (root.status-kind == 1 ? "⚠ " : "● ") + root.status-text;
+                    font-size: 15px;
+                    font-weight: 600;
+                    color: root.status-kind == 1 ? Theme.red : Theme.green;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Text {
+                    text: "Sims 4: " + root.game-version-text;
+                    font-size: 15px;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // ---------- Seite 0: Galerie ----------
+        if root.page == 0 : Rectangle {
+            vertical-stretch: 1;
+            background: Theme.bg;
+            VerticalLayout {
+                padding: 22px;
+                spacing: 14px;
+
+                if !root.tray-found : Rectangle {
+                    height: 54px;
+                    border-radius: 12px;
+                    background: Theme.amber-soft;
+                    border-width: 1px;
+                    border-color: #e6c892;
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 10px;
+                        spacing: 10px;
+                        Text {
+                            text: "Dein Sims-4-Ordner wurde noch nicht gefunden. Du kannst suchen und stöbern, aber noch nichts installieren.";
+                            font-size: 15px;
+                            color: Theme.amber;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        AppButton { label: "Ordner suchen"; compact: true; clicked => { root.settings-browse-tray(); } }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    height: 54px;
+                    TextInput {
+                        text: root.query-text;
+                        placeholder: "Was möchtest du finden?  z. B. Weihnachtshaus";
+                        horizontal-stretch: 1;
+                        edited(t) => { root.query-text = t; root.query-edited(t); }
+                        accepted => { root.do-search(); }
+                    }
+                    AppButton { label: root.searching ? "Sucht …" : "🔍 Suchen"; primary: true; enabled: !root.searching; clicked => { root.do-search(); } }
+                    AppButton { label: "🔗 Link einfügen"; clicked => { root.open-link(); } }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Chip { label: "Alles"; active: root.type-index == 0; clicked => { root.type-changed(0); } }
+                    Chip { label: "Häuser"; active: root.type-index == 1; clicked => { root.type-changed(1); } }
+                    Chip { label: "Haushalte"; active: root.type-index == 2; clicked => { root.type-changed(2); } }
+                    Chip { label: "Zimmer"; active: root.type-index == 3; clicked => { root.type-changed(3); } }
+                    Rectangle { width: 16px; background: Colors.transparent; }
+                    Chip { label: "Neueste"; active: root.sort-index == 0; clicked => { root.sort-changed(0); } }
+                    Chip { label: "Beliebteste"; active: root.sort-index == 1; clicked => { root.sort-changed(1); } }
+                    Chip { label: "Meistgeladen"; active: root.sort-index == 2; clicked => { root.sort-changed(2); } }
+                    Rectangle { horizontal-stretch: 1; background: Colors.transparent; }
+                    AppButton {
+                        label: "📦 " + root.active-pack-name;
+                        compact: true;
+                        clicked => { root.open-pack-filter(); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    height: 40px;
+                    Text {
+                        text: root.searching ? "Suche läuft …" : "Ergebnisse";
+                        font-size: 15px;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    if root.gallery-selected-count > 0 : AppButton {
+                        label: "⭐ " + root.gallery-selected-count + " Ausgewählte laden";
+                        primary: true;
+                        compact: true;
+                        clicked => { root.batch-selected(); }
+                    }
+                    AppButton {
+                        label: "Hashtag/Ersteller komplett laden";
+                        compact: true;
+                        enabled: !root.busy;
+                        clicked => { root.batch-all-search(); }
+                    }
+                }
+
+                ScrollView {
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                    VerticalLayout {
+                        spacing: 16px;
+                        padding-bottom: 18px;
+                        for row[i] in root.cards-rows : HorizontalLayout {
+                            spacing: 16px;
+                            for c in row.items : Rectangle {
+                                horizontal-stretch: 1;
+                                if c.slug != "" : CardView {
+                                    card: c;
+                                    horizontal-stretch: 1;
+                                    open => { root.open-detail(c.slug); }
+                                    download => { root.download-card(c.slug); }
+                                    toggle-select => { root.toggle-gallery-select(c.slug); }
+                                }
+                                if c.slug == "" : Rectangle {
+                                    horizontal-stretch: 1;
+                                    background: Colors.transparent;
+                                }
+                            }
+                        }
+                        if root.searching : Text {
+                            text: "Bitte warten, die Galerie wird durchsucht …";
+                            font-size: 18px;
+                            color: Theme.muted;
+                            horizontal-alignment: center;
+                            padding: 26px;
+                        }
+                        if !root.searching && root.cards-rows.length == 0 : Text {
+                            text: "Keine Inhalte gefunden. Versuche einen anderen Suchbegriff oder lade einen Link ein.";
+                            font-size: 18px;
+                            color: Theme.muted;
+                            horizontal-alignment: center;
+                            padding: 40px;
+                            wrap: word-wrap;
+                        }
+                        if root.has-more : HorizontalLayout {
+                            alignment: center;
+                            AppButton { label: "Mehr laden"; clicked => { root.load-more(); } }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------- Seite 1: Meine Sachen ----------
+        if root.page == 1 : Rectangle {
+            vertical-stretch: 1;
+            background: Theme.bg;
+            VerticalLayout {
+                padding: 22px;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Meine Sachen";
+                        font-size: 26px;
+                        font-weight: 800;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    AppButton { label: "Aktualisieren"; compact: true; clicked => { root.content-refresh(); } }
+                    AppButton { label: "Ordner öffnen"; compact: true; clicked => { root.content-open-tray(); } }
+                }
+
+                TextInput {
+                    text: root.content-query;
+                    placeholder: "In meinen Sachen suchen (Name, Ersteller …)";
+                    edited(t) => { root.content-query = t; root.content-query-edited(t); }
+                }
+
+                ScrollView {
+                    height: 48px;
+                    content-width: self.width;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Chip { label: "Alles"; active: root.content-type-index == 0; clicked => { root.content-type-changed(0); } }
+                        Chip { label: "Häuser"; active: root.content-type-index == 1; clicked => { root.content-type-changed(1); } }
+                        Chip { label: "Haushalte"; active: root.content-type-index == 2; clicked => { root.content-type-changed(2); } }
+                        Chip { label: "Zimmer"; active: root.content-type-index == 3; clicked => { root.content-type-changed(3); } }
+                        Chip { label: "Sonstige"; active: root.content-type-index == 4; clicked => { root.content-type-changed(4); } }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 6px;
+                    height: 92px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        AppButton {
+                            label: root.content-selected-count > 0 ? "Auswahl löschen (" + root.content-selected-count + ")" : "Auswahl löschen";
+                            danger: root.content-selected-count > 0;
+                            compact: true;
+                            enabled: root.content-selected-count > 0 && !root.busy;
+                            clicked => { root.content-delete-selected(); }
+                        }
+                        AppButton { label: root.content-selected-count == root.content-total-count && root.content-total-count > 0 ? "Keine auswählen" : "Alle auswählen"; compact: true; clicked => { if (root.content-selected-count == root.content-total-count && root.content-total-count > 0) { root.content-select-none(); } else { root.content-select-all(); } } }
+                        AppButton { label: "💾 Alles als ZIP sichern"; compact: true; enabled: !root.busy; clicked => { root.content-backup-all(); } }
+                        AppButton { label: "💾 Auswahl als ZIP"; compact: true; enabled: root.content-selected-count > 0 && !root.busy; clicked => { root.content-backup-selected(); } }
+                        AppButton { label: "Doppelte finden"; compact: true; enabled: !root.busy; clicked => { root.content-duplicates(); } }
+                        Rectangle { horizontal-stretch: 1; background: Colors.transparent; }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        AppButton { label: "Kaputte prüfen"; compact: true; enabled: !root.busy; clicked => { root.content-validate(); } }
+                        AppButton { label: "📥 ZIP importieren"; compact: true; enabled: !root.busy; clicked => { root.content-import-zip(); } }
+                        AppButton { label: "📁 Ordner importieren"; compact: true; enabled: !root.busy; clicked => { root.content-import-folder(); } }
+                        AppButton { label: "Verlauf"; compact: true; clicked => { root.content-history(); } }
+                        Rectangle { horizontal-stretch: 1; background: Colors.transparent; }
+                    }
+                }
+
+                ScrollView {
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                    VerticalLayout {
+                        spacing: 10px;
+                        padding-bottom: 16px;
+                        if root.content-items.length == 0 : Text {
+                            text: "Noch keine Inhalte im Sims-4-Ordner gefunden.";
+                            font-size: 18px;
+                            color: Theme.muted;
+                            horizontal-alignment: center;
+                            padding: 40px;
+                        }
+                        for item in root.content-items : Rectangle {
+                            height: 118px;
+                            border-radius: 14px;
+                            background: Theme.panel;
+                            border-width: 1px;
+                            border-color: item.selected ? Theme.green : Theme.border;
+
+                            HorizontalLayout {
+                                padding: 10px;
+                                spacing: 12px;
+
+                                Rectangle {
+                                    width: 44px;
+                                    height: 100%;
+                                    background: Colors.transparent;
+                                    Rectangle {
+                                        x: 6px; y: parent.height / 2 - 14px;
+                                        width: 28px; height: 28px;
+                                        border-radius: 8px;
+                                        background: item.selected ? Theme.green : Theme.panel;
+                                        border-width: 2px;
+                                        border-color: item.selected ? Theme.green : #b9ae9b;
+                                        Text {
+                                            text: item.selected ? "✓" : "";
+                                            color: #ffffff; font-size: 18px; font-weight: 800;
+                                            horizontal-alignment: center; vertical-alignment: center;
+                                            width: 100%; height: 100%;
+                                        }
+                                        TouchArea { mouse-cursor: pointer; clicked => { root.content-toggle(item.key); } }
+                                    }
+                                }
+
+                                Thumb {
+                                    image: item.thumb;
+                                    placeholder: item.kind;
+                                    width: 150px;
+                                    height: 96px;
+                                }
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 3px;
+                                    alignment: center;
+                                    Text {
+                                        text: item.title;
+                                        font-size: 19px;
+                                        font-weight: 700;
+                                        color: Theme.ink;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: item.creator + " · " + item.kind + " · " + item.meta;
+                                        font-size: 14px;
+                                        color: Theme.muted;
+                                        overflow: elide;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Badge {
+                                            label: item.badge;
+                                            good: item.managed;
+                                            warn: !item.managed;
+                                        }
+                                        Text {
+                                            text: item.files;
+                                            font-size: 13px;
+                                            color: Theme.muted;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    spacing: 8px;
+                                    alignment: center;
+                                    AppButton { label: "Löschen"; danger: true; compact: true; enabled: !root.busy; clicked => { root.content-delete-key(item.key); } }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text {
+                    text: root.content-total-count + " Inhalte insgesamt · " + root.content-selected-count + " ausgewählt";
+                    font-size: 14px;
+                    color: Theme.muted;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+
+        // ---------- Seite 2: Store ----------
+        if root.page == 2 : Rectangle {
+            vertical-stretch: 1;
+            background: Theme.bg;
+            VerticalLayout {
+                padding: 22px;
+                spacing: 14px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        Text { text: "Store & Erweiterungen"; font-size: 26px; font-weight: 800; color: Theme.ink; }
+                        Text {
+                            text: "⚠ Experimentell: Pack-Downloads können bei Updates nicht mehr funktionieren. Nichts wird ohne Bestätigung installiert.";
+                            font-size: 14px;
+                            color: Theme.amber;
+                            wrap: word-wrap;
+                        }
+                    }
+                    AppButton { label: root.store-loading ? "Lädt …" : "🔄 Store laden"; primary: true; enabled: !root.store-loading; clicked => { root.store-load(); } }
+                }
+
+                if root.store-status != "" : Text {
+                    text: root.store-status;
+                    font-size: 14px;
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                }
+
+                ScrollView {
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                    VerticalLayout {
+                        spacing: 10px;
+                        padding-bottom: 16px;
+                        if !root.store-loading && root.store-items.length == 0 : Text {
+                            text: "Noch keine Store-Daten geladen. Drücke „Store laden“.";
+                            font-size: 18px;
+                            color: Theme.muted;
+                            horizontal-alignment: center;
+                            padding: 40px;
+                        }
+                        for item in root.store-items : Rectangle {
+                            height: 116px;
+                            border-radius: 14px;
+                            background: Theme.panel;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            HorizontalLayout {
+                                padding: 10px;
+                                spacing: 12px;
+                                Thumb { image: item.image; placeholder: item.kind; width: 150px; height: 94px; }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 3px;
+                                    alignment: center;
+                                    Text { text: item.title; font-size: 19px; font-weight: 700; color: Theme.ink; overflow: elide; }
+                                    Text { text: item.kind + " · " + item.price + (item.code != "" ? " · " + item.code : ""); font-size: 14px; color: Theme.muted; overflow: elide; }
+                                    Badge {
+                                        label: item.status;
+                                        good: item.installed;
+                                        warn: !item.installed;
+                                    }
+                                }
+                                VerticalLayout {
+                                    spacing: 8px;
+                                    alignment: center;
+                                    AppButton { label: "Im Browser öffnen"; compact: true; enabled: item.url != ""; clicked => { root.store-open-url(item.url); } }
+                                    if !item.installed && item.code != "" : AppButton {
+                                        label: "Kostenlos laden (experimentell)";
+                                        compact: true;
+                                        enabled: !root.busy;
+                                        clicked => { root.store-install(item.code, item.title); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------- Seite 3: Einstellungen ----------
+        if root.page == 3 : Rectangle {
+            vertical-stretch: 1;
+            background: Theme.bg;
+            ScrollView {
+                content-width: self.width;
+                vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                VerticalLayout {
+                    padding: 22px;
+                    spacing: 16px;
+                    width: parent.width - 20px;
+
+                    Text { text: "Einstellungen"; font-size: 26px; font-weight: 800; color: Theme.ink; }
+
+                    Rectangle {
+                        border-radius: 16px; background: Theme.panel; border-width: 1px; border-color: Theme.border;
+                        VerticalLayout {
+                            padding: 18px; spacing: 10px;
+                            Text { text: "Dein Sims-4-Ordner"; font-size: 20px; font-weight: 700; color: Theme.ink; }
+                            Text { text: root.tray-status-text; font-size: 15px; color: root.tray-found ? Theme.green : Theme.amber; wrap: word-wrap; }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                TextInput { text: root.settings-tray-text; horizontal-stretch: 1; edited(t) => { root.settings-tray-text = t; } }
+                                AppButton { label: "Ordner suchen"; clicked => { root.settings-browse-tray(); } }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        border-radius: 16px; background: Theme.panel; border-width: 1px; border-color: Theme.border;
+                        VerticalLayout {
+                            padding: 18px; spacing: 10px;
+                            Text { text: "Spiel & Version"; font-size: 20px; font-weight: 700; color: Theme.ink; }
+                            Text {
+                                text: "Installierte Spielversion: " + root.game-version-text;
+                                font-size: 22px;
+                                font-weight: 800;
+                                color: root.game-found ? Theme.green : Theme.amber;
+                                wrap: word-wrap;
+                            }
+                            Text { text: root.settings-game-status; font-size: 14px; color: Theme.muted; wrap: word-wrap; }
+                            Text { text: "Spielordner (für Pack-Status und Installation):"; font-size: 14px; color: Theme.muted; }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                TextInput { text: root.settings-game-text; horizontal-stretch: 1; edited(t) => { root.settings-game-text = t; } }
+                                AppButton { label: "Ordner suchen"; clicked => { root.settings-browse-game(); } }
+                            }
+                            Text { text: "Spielversion manuell eintragen (nur falls sie nicht erkannt wird, z. B. 1.108.349.1020):"; font-size: 14px; color: Theme.muted; wrap: word-wrap; }
+                            TextInput {
+                                text: root.settings-version-text;
+                                placeholder: "Automatisch erkennen (leer lassen)";
+                                font-size: 17px;
+                                edited(t) => { root.settings-version-text = t; }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        border-radius: 16px; background: Theme.panel; border-width: 1px; border-color: Theme.border;
+                        VerticalLayout {
+                            padding: 18px; spacing: 10px;
+                            Text { text: "Löschen"; font-size: 20px; font-weight: 700; color: Theme.ink; }
+                            Text { text: "Wie sollen Inhalte gelöscht werden?"; font-size: 15px; color: Theme.muted; }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Chip { label: "🗑 In den Papierkorb (empfohlen)"; active: root.settings-delete-to-trash; clicked => { root.settings-delete-to-trash = true; } }
+                                Chip { label: "Endgültig löschen"; active: !root.settings-delete-to-trash; clicked => { root.settings-delete-to-trash = false; } }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        border-radius: 16px; background: Theme.panel; border-width: 1px; border-color: Theme.border;
+                        VerticalLayout {
+                            padding: 18px; spacing: 10px;
+                            Text { text: "Sprache der Galerie"; font-size: 20px; font-weight: 700; color: Theme.ink; }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Chip { label: "Deutsch"; active: root.settings-locale-index == 0; clicked => { root.settings-locale-index = 0; } }
+                                Chip { label: "English"; active: root.settings-locale-index == 1; clicked => { root.settings-locale-index = 1; } }
+                            }
+                            Text { text: "Die Oberfläche ist auf Deutsch; die Galerie liefert Beschreibungen in der gewählten Sprache."; font-size: 13px; color: Theme.muted; wrap: word-wrap; }
+                        }
+                    }
+
+                    Rectangle {
+                        border-radius: 16px; background: Theme.panel; border-width: 1px; border-color: Theme.border;
+                        VerticalLayout {
+                            padding: 18px; spacing: 10px;
+                            Text { text: "Updates"; font-size: 20px; font-weight: 700; color: Theme.ink; }
+                            Text { text: "Version " + root.app-version + " · " + root.update-status; font-size: 15px; color: Theme.muted; wrap: word-wrap; }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                AppButton { label: "Nach Updates suchen"; clicked => { root.settings-check-update(); } }
+                                if root.update-available : AppButton { label: "Im Browser öffnen"; primary: true; clicked => { root.open-update-url(); } }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        border-radius: 16px; background: Theme.panel; border-width: 1px; border-color: Theme.border;
+                        VerticalLayout {
+                            padding: 18px; spacing: 10px;
+                            Text { text: "Speichern & Diagnose"; font-size: 20px; font-weight: 700; color: Theme.ink; }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                AppButton { label: "💾 Einstellungen speichern"; primary: true; clicked => { root.settings-save(); } }
+                                AppButton { label: "📄 Logdatei öffnen"; clicked => { root.settings-open-logs(); } }
+                            }
+                            Text {
+                                text: "Inoffizielles Programm, nicht mit Electronic Arts verbunden. Kein Login, keine Telemetrie. Galerie-Inhalte gehören ihren Erstellern.";
+                                font-size: 13px;
+                                color: Theme.muted;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    Rectangle { height: 18px; background: Colors.transparent; }
+                }
+            }
+        }
+    }
+
+    // ---------- Globaler Fortschritt / Queue (unten) ----------
+    if root.busy || root.batch-running : Rectangle {
+        y: root.height - 74px;
+        x: 0px;
+        width: root.width;
+        height: 74px;
+        background: #1f3f33ee;
+        z: 5;
+        HorizontalLayout {
+            padding-left: 24px;
+            padding-right: 24px;
+            spacing: 14px;
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                spacing: 6px;
+                Text { text: root.busy-text; font-size: 17px; font-weight: 600; color: #ffffff; overflow: elide; }
+                Rectangle {
+                    height: 10px;
+                    border-radius: 5px;
+                    background: #ffffff33;
+                    Rectangle {
+                        width: parent.width * (root.busy-fraction > 0.0 ? (root.busy-fraction <= 1.0 ? root.busy-fraction : 1.0) : (root.batch-running ? 1.0 : 0.35));
+                        height: 100%;
+                        border-radius: 5px;
+                        background: #79d2a6;
+                        animate width { duration: 300ms; easing: ease-out; }
+                    }
+                }
+            }
+            if root.batch-running : AppButton { label: "Abbrechen"; danger: true; compact: true; clicked => { root.cancel-batch(); } }
+        }
+    }
+
+    // ---------- Overlay: Detail ----------
+    if root.show-detail : Rectangle {
+        x: 0px; y: 0px; width: root.width; height: root.height;
+        background: #00000088;
+        z: 20;
+        TouchArea { x: 0px; y: 0px; width: 100%; height: 100%; clicked => { root.close-detail(); } }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: min(980px, parent.width - 60px);
+            height: min(780px, parent.height - 50px);
+            border-radius: 20px;
+            background: Theme.panel;
+            clip: true;
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    height: 46px;
+                    Text { text: root.detail-title; font-size: 25px; font-weight: 800; color: Theme.ink; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
+                    AppButton { label: "Schließen"; compact: true; clicked => { root.close-detail(); } }
+                }
+
+                ScrollView {
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                    VerticalLayout {
+                        spacing: 12px;
+                        width: parent.width - 16px;
+
+                        Rectangle {
+                            height: 360px;
+                            border-radius: 16px;
+                            clip: true;
+                            background: #e9e1d1;
+                            if root.detail-image1.width > 0 : Image {
+                                source: root.detail-image1;
+                                width: 100%; height: 100%; image-fit: contain;
+                            }
+                            if root.detail-image1.width == 0 : Text {
+                                text: "Vorschaubild wird geladen …";
+                                font-size: 17px; color: #8e8372;
+                                horizontal-alignment: center; vertical-alignment: center;
+                                width: 100%; height: 100%;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            height: 116px;
+                            if root.detail-image2.width > 0 : Thumb { image: root.detail-image2; width: 180px; height: 112px; }
+                            if root.detail-image3.width > 0 : Thumb { image: root.detail-image3; width: 180px; height: 112px; }
+                            Rectangle { horizontal-stretch: 1; background: Colors.transparent; }
+                        }
+
+                        Text { text: "von " + root.detail-creator + " · " + root.detail-kind + " · " + root.detail-meta; font-size: 15px; color: Theme.muted; wrap: word-wrap; }
+                        if root.detail-installed : Badge { label: "✓ Schon in deiner Bibliothek"; good: true; }
+                        Text { text: root.detail-description; font-size: 17px; color: Theme.ink; wrap: word-wrap; }
+
+                        Text { text: "Dafür brauchst du diese Erweiterungen"; font-size: 19px; font-weight: 700; color: Theme.ink; padding-top: 6px; }
+                        if root.detail-has-missing-packs : Rectangle {
+                            height: 44px;
+                            border-radius: 10px;
+                            background: Theme.amber-soft;
+                            Text {
+                                text: "⚠ Es fehlen Erweiterungen: " + root.detail-pack-summary + ". Du kannst trotzdem laden – evtl. fehlen Teile im Spiel.";
+                                font-size: 14px;
+                                color: Theme.amber;
+                                width: 100%; height: 100%;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                                padding-left: 12px; padding-right: 12px;
+                            }
+                        }
+                        if root.detail-packs.length == 0 : Text {
+                            text: "Keine besonderen Erweiterungen nötig.";
+                            font-size: 15px;
+                            color: Theme.muted;
+                        }
+                        for p in root.detail-packs : Rectangle {
+                            height: 40px;
+                            border-radius: 10px;
+                            background: #faf7f1;
+                            border-width: 1px; border-color: Theme.border;
+                            HorizontalLayout {
+                                padding-left: 12px; padding-right: 8px; spacing: 10px;
+                                Text { text: p.name; font-size: 15px; color: Theme.ink; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                                Text { text: p.kind; font-size: 13px; color: Theme.muted; vertical-alignment: center; }
+                                Badge { label: p.status; good: p.ok; warn: !p.ok; }
+                            }
+                        }
+                        Rectangle { height: 12px; background: Colors.transparent; }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    height: 56px;
+                    AppButton { label: "Schließen"; clicked => { root.close-detail(); } }
+                    Rectangle { horizontal-stretch: 1; background: Colors.transparent; }
+                    AppButton {
+                        label: root.detail-download-label;
+                        primary: true;
+                        enabled: !root.busy;
+                        clicked => { root.download-detail(); }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- Overlay: Link einfügen ----------
+    if root.show-link-dialog : Rectangle {
+        x: 0px; y: 0px; width: root.width; height: root.height; background: #00000088; z: 25;
+        TouchArea { x: 0px; y: 0px; width: 100%; height: 100%; clicked => { root.close-link(); } }
+        Rectangle {
+            x: (parent.width - 680px) / 2; y: 190px; width: 680px; height: 300px;
+            border-radius: 18px; background: Theme.panel;
+            VerticalLayout {
+                padding: 22px; spacing: 14px;
+                Text { text: "Galerie-Link einfügen"; font-size: 23px; font-weight: 800; color: Theme.ink; }
+                Text { text: "Kopiere einen Link von der Sims-4-Galerie (Objekt, Ersteller oder Hashtag) und füge ihn hier ein."; font-size: 15px; color: Theme.muted; wrap: word-wrap; }
+                TextInput {
+                    text: root.link-text;
+                    placeholder: "https://www.ea.com/games/the-sims/the-sims-4/gallery/item/…";
+                    edited(t) => { root.link-text = t; root.link-edited(t); }
+                    accepted => { root.submit-link(); }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    AppButton { label: "Abbrechen"; clicked => { root.close-link(); } }
+                    Rectangle { horizontal-stretch: 1; background: Colors.transparent; }
+                    AppButton { label: "Öffnen / Suchen"; primary: true; clicked => { root.submit-link(); } }
+                }
+            }
+        }
+    }
+
+    // ---------- Overlay: Pack-Filter ----------
+    if root.show-pack-filter : Rectangle {
+        x: 0px; y: 0px; width: root.width; height: root.height; background: #00000088; z: 25;
+        TouchArea { x: 0px; y: 0px; width: 100%; height: 100%; clicked => { root.close-pack-filter(); } }
+        Rectangle {
+            x: (parent.width - 560px) / 2; y: 120px; width: 560px; height: min(600px, parent.height - 160px);
+            border-radius: 18px; background: Theme.panel; clip: true;
+            VerticalLayout {
+                padding: 20px; spacing: 10px;
+                HorizontalLayout {
+                    spacing: 10px; height: 42px;
+                    Text { text: "Nach Erweiterung filtern"; font-size: 21px; font-weight: 800; color: Theme.ink; horizontal-stretch: 1; vertical-alignment: center; }
+                    AppButton { label: "Schließen"; compact: true; clicked => { root.close-pack-filter(); } }
+                }
+                AppButton { label: "Alle Packs (Filter entfernen)"; compact: true; clicked => { root.clear-pack-filter(); } }
+                ScrollView {
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                    VerticalLayout {
+                        spacing: 6px;
+                        for p in root.filter-packs : Rectangle {
+                            height: 44px; border-radius: 9px;
+                            background: touch.has-hover ? #f1e9dc : Colors.transparent;
+                            Text {
+                                text: p.name + "  ·  " + p.kind + "  ·  " + p.code;
+                                font-size: 15px; color: Theme.ink;
+                                vertical-alignment: center; padding-left: 10px;
+                                overflow: elide;
+                            }
+                            touch := TouchArea { mouse-cursor: pointer; clicked => { root.pick-pack(p.code, p.name); } }
+                        }
+                        Rectangle { height: 8px; background: Colors.transparent; }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- Overlay: Erfolg ----------
+    if root.show-success : Rectangle {
+        x: 0px; y: 0px; width: root.width; height: root.height; background: #00000099; z: 30;
+        TouchArea { x: 0px; y: 0px; width: 100%; height: 100%; clicked => { root.close-success(); } }
+        Rectangle {
+            x: (parent.width - 580px) / 2; y: (parent.height - 440px) / 2;
+            width: 580px; height: 440px;
+            border-radius: 22px; background: Theme.panel;
+            VerticalLayout {
+                padding: 28px; spacing: 14px; alignment: center;
+                Rectangle {
+                    width: 96px; height: 96px; border-radius: 48px; background: Theme.green;
+                    Text { text: "✓"; font-size: 56px; font-weight: 800; color: #ffffff; horizontal-alignment: center; vertical-alignment: center; width: 100%; height: 100%; }
+                }
+                Text { text: root.success-title; font-size: 28px; font-weight: 800; color: Theme.ink; horizontal-alignment: center; }
+                Text { text: root.success-text; font-size: 18px; color: Theme.muted; horizontal-alignment: center; wrap: word-wrap; }
+                Rectangle { height: 8px; background: Colors.transparent; }
+                HorizontalLayout {
+                    spacing: 12px;
+                    AppButton { label: "Sims 4 starten"; primary: root.game-found; enabled: root.game-found; clicked => { root.launch-game(); } }
+                    AppButton { label: "Weiter stöbern"; primary: !root.game-found; clicked => { root.close-success(); } }
+                }
+            }
+        }
+    }
+
+    // ---------- Overlay: Fehler ----------
+    if root.show-error : Rectangle {
+        x: 0px; y: 0px; width: root.width; height: root.height; background: #00000099; z: 35;
+        TouchArea { x: 0px; y: 0px; width: 100%; height: 100%; clicked => { root.close-error(); } }
+        Rectangle {
+            x: (parent.width - 700px) / 2; y: (parent.height - 470px) / 2;
+            width: 700px; height: 470px;
+            border-radius: 20px; background: Theme.panel;
+            VerticalLayout {
+                padding: 24px; spacing: 12px;
+                HorizontalLayout {
+                    spacing: 12px; height: 44px;
+                    Text { text: "⚠ " + root.error-title; font-size: 23px; font-weight: 800; color: Theme.red; horizontal-stretch: 1; vertical-alignment: center; wrap: word-wrap; }
+                    AppButton { label: "Schließen"; compact: true; clicked => { root.close-error(); } }
+                }
+                Text { text: root.error-action; font-size: 18px; color: Theme.ink; wrap: word-wrap; }
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 10px; background: #f7f3ec; border-width: 1px; border-color: Theme.border;
+                    ScrollView {
+                        content-width: self.width;
+                        vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                        Text { text: root.error-detail; font-size: 14px; color: Theme.muted; wrap: word-wrap; padding: 12px; }
+                    }
+                }
+                Text { text: "Code " + root.error-code + " · Bericht " + root.error-report-id; font-size: 13px; color: Theme.muted; }
+                HorizontalLayout {
+                    spacing: 10px; height: 50px;
+                    AppButton { label: "📋 Bericht kopieren"; compact: true; clicked => { root.copy-report(root.error-detail); } }
+                    Rectangle { horizontal-stretch: 1; background: Colors.transparent; }
+                    if root.error-retryable : AppButton { label: "Nochmal versuchen"; primary: true; compact: true; clicked => { root.retry-last(); } }
+                    AppButton { label: "Schließen"; compact: true; clicked => { root.close-error(); } }
+                }
+            }
+        }
+    }
+
+    // ---------- Overlay: Löschen bestätigen ----------
+    if root.show-delete-confirm : Rectangle {
+        x: 0px; y: 0px; width: root.width; height: root.height; background: #00000099; z: 30;
+        TouchArea { x: 0px; y: 0px; width: 100%; height: 100%; clicked => { root.cancel-delete(); } }
+        Rectangle {
+            x: (parent.width - 620px) / 2; y: (parent.height - 320px) / 2;
+            width: 620px; height: 320px; border-radius: 20px; background: Theme.panel;
+            VerticalLayout {
+                padding: 24px; spacing: 14px;
+                Text { text: "Wirklich löschen?"; font-size: 26px; font-weight: 800; color: Theme.ink; }
+                Text { text: root.delete-label; font-size: 18px; color: Theme.ink; wrap: word-wrap; }
+                Text {
+                    text: root.settings-delete-to-trash ? "Der Inhalt verschwindet aus deiner Bibliothek. Er landet im Papierkorb und kann wiederhergestellt werden." : "Der Inhalt wird endgültig gelöscht und kann nicht wiederhergestellt werden.";
+                    font-size: 15px; color: Theme.muted; wrap: word-wrap;
+                }
+                Rectangle { vertical-stretch: 1; background: Colors.transparent; }
+                HorizontalLayout {
+                    spacing: 12px; height: 52px;
+                    AppButton { label: "Abbrechen"; primary: true; clicked => { root.cancel-delete(); } }
+                    Rectangle { horizontal-stretch: 1; background: Colors.transparent; }
+                    AppButton { label: "Löschen"; danger: true; clicked => { root.confirm-delete(); } }
+                }
+            }
+        }
+    }
+
+    // ---------- Overlay: Doppelte ----------
+    if root.show-duplicates : Rectangle {
+        x: 0px; y: 0px; width: root.width; height: root.height; background: #00000088; z: 22;
+        TouchArea { x: 0px; y: 0px; width: 100%; height: 100%; clicked => { root.dup-close(); } }
+        Rectangle {
+            x: (parent.width - 760px) / 2; y: (parent.height - 580px) / 2;
+            width: 760px; height: 580px; border-radius: 18px; background: Theme.panel; clip: true;
+            VerticalLayout {
+                padding: 20px; spacing: 12px;
+                HorizontalLayout {
+                    spacing: 10px; height: 44px;
+                    Text { text: "Doppelte & verwaiste Dateien"; font-size: 23px; font-weight: 800; color: Theme.ink; horizontal-stretch: 1; vertical-alignment: center; }
+                    AppButton { label: "Schließen"; compact: true; clicked => { root.dup-close(); } }
+                }
+                if root.duplicate-items.length == 0 : Text {
+                    text: "Keine Duplikate gefunden. Alles sauber!";
+                    font-size: 18px; color: Theme.muted; horizontal-alignment: center; padding: 30px;
+                }
+                ScrollView {
+                    vertical-stretch: 1; content-width: self.width; vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                    VerticalLayout {
+                        spacing: 8px;
+                        for d in root.duplicate-items : Rectangle {
+                            height: 58px; border-radius: 10px; background: #faf7f1; border-width: 1px; border-color: Theme.border;
+                            HorizontalLayout {
+                                padding-left: 12px; padding-right: 8px; spacing: 10px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1; alignment: center; spacing: 1px;
+                                    Text { text: d.title; font-size: 16px; font-weight: 600; color: Theme.ink; overflow: elide; }
+                                    Text { text: d.meta; font-size: 13px; color: Theme.muted; overflow: elide; }
+                                }
+                                AppButton { label: "Löschen"; danger: true; compact: true; clicked => { root.dup-delete(d.key); } }
+                            }
+                        }
+                    }
+                }
+                if root.duplicate-items.length > 0 : HorizontalLayout {
+                    alignment: end;
+                    AppButton { label: "Alle Doppelten/Verwaisten löschen"; danger: true; compact: true; clicked => { root.dup-delete-all(); } }
+                }
+            }
+        }
+    }
+
+    // ---------- Overlay: Verlauf ----------
+    if root.show-history : Rectangle {
+        x: 0px; y: 0px; width: root.width; height: root.height; background: #00000088; z: 22;
+        TouchArea { x: 0px; y: 0px; width: 100%; height: 100%; clicked => { root.history-close(); } }
+        Rectangle {
+            x: (parent.width - 760px) / 2; y: (parent.height - 580px) / 2;
+            width: 760px; height: 580px; border-radius: 18px; background: Theme.panel; clip: true;
+            VerticalLayout {
+                padding: 20px; spacing: 12px;
+                HorizontalLayout {
+                    spacing: 10px; height: 44px;
+                    Text { text: "Verlauf"; font-size: 23px; font-weight: 800; color: Theme.ink; horizontal-stretch: 1; vertical-alignment: center; }
+                    AppButton { label: "Als JSON exportieren"; compact: true; clicked => { root.history-export(); } }
+                    AppButton { label: "Schließen"; compact: true; clicked => { root.history-close(); } }
+                }
+                if root.history-items.length == 0 : Text {
+                    text: "Noch keine Aktionen aufgezeichnet.";
+                    font-size: 18px; color: Theme.muted; horizontal-alignment: center; padding: 30px;
+                }
+                ScrollView {
+                    vertical-stretch: 1; content-width: self.width; vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                    VerticalLayout {
+                        spacing: 6px;
+                        for h in root.history-items : Rectangle {
+                            height: 58px; border-radius: 10px; background: #faf7f1; border-width: 1px; border-color: Theme.border;
+                            VerticalLayout {
+                                padding: 8px; spacing: 2px;
+                                Text { text: h.when + " · " + h.action + " · " + h.name; font-size: 15px; font-weight: 600; color: Theme.ink; overflow: elide; }
+                                Text { text: h.detail; font-size: 13px; color: Theme.muted; overflow: elide; }
+                            }
+                        }
+                        Rectangle { height: 8px; background: Colors.transparent; }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- Overlay: Validierung ----------
+    if root.show-validation : Rectangle {
+        x: 0px; y: 0px; width: root.width; height: root.height; background: #00000088; z: 22;
+        TouchArea { x: 0px; y: 0px; width: 100%; height: 100%; clicked => { root.validation-close(); } }
+        Rectangle {
+            x: (parent.width - 800px) / 2; y: (parent.height - 600px) / 2;
+            width: 800px; height: 600px; border-radius: 18px; background: Theme.panel; clip: true;
+            VerticalLayout {
+                padding: 20px; spacing: 12px;
+                HorizontalLayout {
+                    spacing: 10px; height: 44px;
+                    Text { text: "Prüfung der Inhalte"; font-size: 23px; font-weight: 800; color: Theme.ink; horizontal-stretch: 1; vertical-alignment: center; }
+                    AppButton { label: "Schließen"; compact: true; clicked => { root.validation-close(); } }
+                }
+                Text { text: root.validation-summary; font-size: 17px; color: Theme.ink; wrap: word-wrap; }
+                ScrollView {
+                    vertical-stretch: 1; content-width: self.width; vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                    VerticalLayout {
+                        spacing: 6px;
+                        for v in root.validation-items : Rectangle {
+                            height: 62px; border-radius: 10px; background: v.ok ? #f3f8f4 : #fdf3f1; border-width: 1px; border-color: v.ok ? #cfe2d5 : #efc7c2;
+                            HorizontalLayout {
+                                padding: 10px; spacing: 10px;
+                                Badge { label: v.ok ? "OK" : "Problem"; good: v.ok; bad: !v.ok; }
+                                VerticalLayout {
+                                    horizontal-stretch: 1; spacing: 1px;
+                                    Text { text: v.title + " · " + v.status; font-size: 15px; font-weight: 600; color: Theme.ink; overflow: elide; }
+                                    Text { text: v.detail; font-size: 13px; color: Theme.muted; overflow: elide; }
+                                }
+                            }
+                        }
+                        Rectangle { height: 8px; background: Colors.transparent; }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- Overlay: Store-Pack bestätigen ----------
+    if root.show-store-confirm : Rectangle {
+        x: 0px; y: 0px; width: root.width; height: root.height; background: #00000099; z: 30;
+        TouchArea { x: 0px; y: 0px; width: 100%; height: 100%; clicked => { root.store-cancel-install(); } }
+        Rectangle {
+            x: (parent.width - 640px) / 2; y: (parent.height - 360px) / 2;
+            width: 640px; height: 360px; border-radius: 20px; background: Theme.panel;
+            VerticalLayout {
+                padding: 24px; spacing: 12px;
+                Text { text: "Kostenlos laden (experimentell)"; font-size: 24px; font-weight: 800; color: Theme.ink; }
+                Text { text: root.store-confirm-name + " (" + root.store-confirm-code + ")"; font-size: 19px; font-weight: 600; color: Theme.ink; }
+                Text {
+                    text: "Achtung: Der Download kostenpflichtiger Packs ist experimentell und kann bei Spiel-Updates nicht mehr funktionieren. Vor der Installation wird ein Backup angelegt. Wenn kein Manifest vorhanden ist, bricht der Download mit einer Meldung ab.";
+                    font-size: 15px; color: Theme.amber; wrap: word-wrap;
+                }
+                Rectangle { vertical-stretch: 1; background: Colors.transparent; }
+                HorizontalLayout {
+                    spacing: 12px; height: 52px;
+                    AppButton { label: "Abbrechen"; primary: true; clicked => { root.store-cancel-install(); } }
+                    Rectangle { horizontal-stretch: 1; background: Colors.transparent; }
+                    AppButton { label: "Trotzdem laden"; danger: true; clicked => { root.store-confirm-install(); } }
+                }
+            }
+        }
+    }
+}

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/gallery", "crates/tray", "crates/store", "crates/cli"]
+members = ["crates/core", "crates/gallery", "crates/tray", "crates/store", "crates/cli", "crates/ui"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,3 +17,10 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 getrandom = "0.2"
 clap = { version = "4", features = ["derive"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
