@@ -297,6 +297,29 @@ component HeaderButton inherits Rectangle {
     }
 }
 
+component HeaderPlayButton inherits Rectangle {
+    callback clicked();
+    width: 78px;
+    height: 54px;
+    border-radius: 14px;
+    background: touch.pressed ? #e8dfcf : (touch.has-hover ? #ffffff : #f7f1e6);
+    drop-shadow-blur: 4px;
+    drop-shadow-offset-y: 1px;
+    drop-shadow-color: #00000026;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 100;
+        viewbox-height: 120;
+        commands: "M 36 26 L 72 60 L 36 94 Z";
+        fill: Theme.green;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 component CardView inherits Rectangle {
     in property <GalleryCard> card;
     callback open();
@@ -428,6 +451,7 @@ export component App inherits Window {
     in-out property <string> app-version: "0.1.0";
     in-out property <bool> tray-found: true;
     in-out property <bool> game-found: false;
+    in-out property <bool> game-exe-found: false;
 
     // Galerie
     in-out property <string> query-text;
@@ -670,6 +694,7 @@ export component App inherits Window {
                 HeaderButton { label: "Fehler"; active: root.page == 5; clicked => { root.nav(5); } }
                 HeaderButton { label: "Store"; active: root.page == 2; clicked => { root.nav(2); } }
                 HeaderButton { label: "Einstellungen"; active: root.page == 3; clicked => { root.nav(3); } }
+                if root.game-exe-found : HeaderPlayButton { clicked => { root.launch-game(); } }
             }
         }
 
