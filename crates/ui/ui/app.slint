@@ -119,6 +119,7 @@ export struct LogItem {
     summary: string,
     suspected: string,
     missing: string,
+    correlation: string,
     details: string,
 }
 
@@ -409,9 +410,12 @@ component CardView inherits Rectangle {
 
 export component App inherits Window {
     title: "Sims 4 Content Manager";
-    width: 1000px;
-    height: 700px;
+    preferred-width: 1000px;
+    preferred-height: 700px;
+    min-width: 1000px;
+    min-height: 700px;
     background: Theme.bg;
+    changed width => { root.width-changed(root.width / 1px); }
     default-font-family: "Segoe UI";
     default-font-size: 16px;
 
@@ -506,6 +510,7 @@ export component App inherits Window {
     in-out property <string> log-detail-summary: "";
     in-out property <string> log-detail-suspected: "";
     in-out property <string> log-detail-missing: "";
+    in-out property <string> log-detail-correlation: "";
     in-out property <string> log-detail-details: "";
 
     // Store
@@ -547,6 +552,7 @@ export component App inherits Window {
     in-out property <bool> update-available: false;
 
     callback nav(int);
+    callback width-changed(int);
     callback query-edited(string);
     callback do-search();
     callback load-more();
@@ -1391,7 +1397,7 @@ export component App inherits Window {
                                 background: item.suspected != "" || item.missing != "" ? Theme.red-soft : Theme.bg;
                                 border-width: 1px;
                                 border-color: Theme.border;
-                                height: 128px;
+                                height: 148px;
                                 HorizontalLayout {
                                     padding: 12px;
                                     spacing: 12px;
@@ -1408,6 +1414,7 @@ export component App inherits Window {
                                         Text { text: item.title + "  ·  " + item.when; font-size: 16px; font-weight: 700; color: Theme.ink; overflow: elide; }
                                         Text { text: item.summary; font-size: 13px; color: Theme.ink; wrap: word-wrap; max-height: 38px; overflow: elide; }
                                         Text { text: item.suspected != "" ? "Verdächtige Mods: " + item.suspected : (item.missing != "" ? "Fehlende Dateien: " + item.missing : "Kein Bezug zu deinen Mods erkennbar."); font-size: 13px; font-weight: 600; color: item.suspected != "" || item.missing != "" ? Theme.red : Theme.muted; overflow: elide; }
+                                        if item.correlation != "" : Text { text: item.correlation; font-size: 12px; color: Theme.amber; overflow: elide; }
                                     }
                                     AppButton { label: "Details"; compact: true; clicked => { root.logs-open(item.key); } }
                                 }
@@ -1781,6 +1788,10 @@ export component App inherits Window {
                     AppButton { label: "Als JSON exportieren"; compact: true; clicked => { root.history-export(); } }
                     AppButton { label: "Schließen"; compact: true; clicked => { root.history-close(); } }
                 }
+                Text {
+                    text: "Chronik aller Aktionen: Installationen, Mod-Änderungen und Spiel-Fehler mit Datum und Uhrzeit – so lässt sich nachvollziehen, was kurz vor einem Problem dazukam.";
+                    font-size: 13px; color: Theme.muted; wrap: word-wrap;
+                }
                 if root.history-items.length == 0 : Text {
                     text: "Noch keine Aktionen aufgezeichnet.";
                     font-size: 18px; color: Theme.muted; horizontal-alignment: center; padding: 30px;
@@ -1790,7 +1801,10 @@ export component App inherits Window {
                     VerticalLayout {
                         spacing: 6px;
                         for h in root.history-items : Rectangle {
-                            height: 58px; border-radius: 10px; background: #faf7f1; border-width: 1px; border-color: Theme.border;
+                            height: 64px; border-radius: 10px;
+                            background: h.action == "Spiel-Fehler" ? Theme.red-soft
+                                : (h.action == "Mod erstmals gesehen" || h.action == "Mod aktiviert" || h.action == "Pack installiert" ? Theme.green-soft : #faf7f1);
+                            border-width: 1px; border-color: Theme.border;
                             VerticalLayout {
                                 padding: 8px; spacing: 2px;
                                 Text { text: h.when + " · " + h.action + " · " + h.name; font-size: 15px; font-weight: 600; color: Theme.ink; overflow: elide; }
@@ -1930,6 +1944,7 @@ export component App inherits Window {
                 Text { text: root.log-detail-summary; font-size: 15px; color: Theme.ink; wrap: word-wrap; }
                 Text { text: root.log-detail-suspected; font-size: 15px; font-weight: 700; color: root.log-detail-suspected == "" ? Theme.muted : Theme.red; wrap: word-wrap; }
                 Text { text: root.log-detail-missing; font-size: 15px; font-weight: 700; color: root.log-detail-missing == "" ? Theme.muted : Theme.amber; wrap: word-wrap; }
+                if root.log-detail-correlation != "" : Text { text: "Möglicher Zusammenhang: " + root.log-detail-correlation; font-size: 14px; font-weight: 600; color: Theme.amber; wrap: word-wrap; }
                 Rectangle {
                     vertical-stretch: 1;
                     border-radius: 12px;

@@ -472,6 +472,17 @@ pub fn spawn(paths: AppPaths) -> (Sender<(u64, Cmd)>, Receiver<Event>) {
                                 &code,
                                 None,
                             )?;
+                            if let Ok(lib) = Library::open(
+                                &service.paths.library_db,
+                                service.paths.data_dir.clone(),
+                            ) {
+                                lib.log_history(
+                                    "pack_install",
+                                    &format!("Pack {code}"),
+                                    None,
+                                    Some("Experimenteller Pack-Download"),
+                                );
+                            }
                             Ok(Payload::PackInstalled(report))
                         })();
                         service.send_result(id, res);
@@ -506,13 +517,8 @@ pub fn spawn(paths: AppPaths) -> (Sender<(u64, Cmd)>, Receiver<Event>) {
                     }
                     Cmd::ModsScan { mods_dir } => {
                         let scan = scan_mods(&mods_dir);
-                        service.send_result(
-                            id,
-                            Ok(Payload::Mods {
-                                scan,
-                                note: String::new(),
-                            }),
-                        );
+                        let note = service.record_mod_scan_history(&scan);
+                        service.send_result(id, Ok(Payload::Mods { scan, note }));
                     }
                     Cmd::ModsToggle { mods_dir, path } => {
                         let res = (|| {
@@ -531,6 +537,7 @@ pub fn spawn(paths: AppPaths) -> (Sender<(u64, Cmd)>, Receiver<Event>) {
                                 Err(e) => format!("Umschalten fehlgeschlagen: {e}"),
                             };
                             let scan = scan_mods(&mods_dir);
+                            service.record_mod_scan_history(&scan);
                             Ok(Payload::Mods { scan, note })
                         })();
                         service.send_result(id, res);
@@ -557,12 +564,14 @@ pub fn spawn(paths: AppPaths) -> (Sender<(u64, Cmd)>, Receiver<Event>) {
                                 )
                             };
                             let scan = scan_mods(&mods_dir);
+                            service.record_mod_scan_history(&scan);
                             Ok(Payload::Mods { scan, note })
                         })();
                         service.send_result(id, res);
                     }
                     Cmd::LogsScan { docs_dir, mods_dir } => {
                         let analysis = analyze_logs(&docs_dir, mods_dir.as_deref());
+                        service.record_error_history(&analysis);
                         service.send_result(id, Ok(Payload::Logs(analysis)));
                     }
                 }
@@ -650,6 +659,55 @@ impl Service {
             self.lib = Some((tray.to_path_buf(), lib));
         }
         Ok(&mut self.lib.as_mut().unwrap().1)
+    }
+
+    /// Schreibt neue/geänderte Mods in die Verlaufshistorie und liefert einen
+    /// kurzen Hinweis für die Oberfläche, wenn neue Mods dazugekommen sind.
+    fn record_mod_scan_history(&self, scan: &ModScan) -> String {
+        let Ok(lib) = Library::open(&self.paths.library_db, self.paths.data_dir.clone()) else {
+            return String::new();
+        };
+        let entries: Vec<(String, String, bool, Option<String>)> = scan
+            .entries
+            .iter()
+            .map(|e| {
+                (
+                    e.path.to_string_lossy().to_string(),
+                    e.name.clone(),
+                    e.enabled,
+                    e.sha256.clone(),
+                )
+            })
+            .collect();
+        let new = lib.record_mod_scan(&entries);
+        if new > 0 {
+            format!("{new} neue Mod(s) erstmals im Verlauf erfasst")
+        } else {
+            String::new()
+        }
+    }
+
+    /// Schreibt Fehlerbefunde mit ihrem Protokoll-Zeitstempel in die Historie.
+    fn record_error_history(&self, analysis: &LogAnalysis) {
+        let Ok(lib) = Library::open(&self.paths.library_db, self.paths.data_dir.clone()) else {
+            return;
+        };
+        let entries: Vec<(String, String, String, String, Option<i64>, String, String)> = analysis
+            .logs
+            .iter()
+            .map(|f| {
+                (
+                    format!("{}|{}|{}", f.log_name, f.kind, f.title),
+                    f.title.clone(),
+                    f.kind.clone(),
+                    f.summary.clone(),
+                    f.modified,
+                    f.suspected_mods.join(", "),
+                    f.not_installed.join(", "),
+                )
+            })
+            .collect();
+        lib.record_error_events(&entries);
     }
 
     fn record_history_best_effort(
