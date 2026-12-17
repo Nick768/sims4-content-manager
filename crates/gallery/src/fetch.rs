@@ -165,13 +165,15 @@ pub fn make_thumbs(buf: &[u8], item_type: u32, i: usize) -> Option<(Option<Vec<u
     if iw <= 0 || ih <= 0 {
         return None;
     }
-    let (width, height) = if item_type == EXCHANGE_BLUEPRINT
-        || (item_type == EXCHANGE_HOUSEHOLD && i > 0)
-    {
-        (((ih as f64) * BIG_W as f64 / BIG_H as f64).round() as i64, ih)
-    } else {
-        (BIG_W as i64, BIG_H as i64)
-    };
+    let (width, height) =
+        if item_type == EXCHANGE_BLUEPRINT || (item_type == EXCHANGE_HOUSEHOLD && i > 0) {
+            (
+                ((ih as f64) * BIG_W as f64 / BIG_H as f64).round() as i64,
+                ih,
+            )
+        } else {
+            (BIG_W as i64, BIG_H as i64)
+        };
     let x = (((iw - width) as f64) / 2.0).round().max(0.0) as u32;
     let y = (((ih - height) as f64) / 2.0).round().max(0.0) as u32;
     if x as i64 >= iw || y as i64 >= ih {

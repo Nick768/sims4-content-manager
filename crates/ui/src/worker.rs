@@ -13,7 +13,9 @@ use sims4cm_gallery::models::{
     parse_gallery_input, GalleryFilters, GalleryItemDetail, GalleryLink, GallerySummary,
 };
 use sims4cm_gallery::schema::schema;
-use sims4cm_store::{check_update, fetch_store_products, install_pack_from_manifest, StoreProduct, UpdateInfo};
+use sims4cm_store::{
+    check_update, fetch_store_products, install_pack_from_manifest, StoreProduct, UpdateInfo,
+};
 use sims4cm_tray::{
     sha256_hex, ContentEntry, DeleteResult, DuplicateGroup, HistoryEntry, InstallMeta, Library,
     ValidationReport,
@@ -198,25 +200,30 @@ pub fn spawn(paths: AppPaths) -> (Sender<(u64, Cmd)>, Receiver<Event>) {
     let (cmd_tx, cmd_rx) = mpsc::channel::<(u64, Cmd)>();
     let (evt_tx, evt_rx) = mpsc::channel::<Event>();
 
-    // Bild-Worker (2 Threads) mit eigenem Kanal.
+    // Bild-Worker (4 Threads) mit eigenem Kanal. try_recv statt blockierendem
+    // recv unter Mutex, damit die Threads tatsächlich parallel arbeiten.
     let (img_tx, img_rx) = mpsc::channel::<ImageJob>();
     let img_rx = Arc::new(Mutex::new(img_rx));
     let mut jobs_tx = Vec::new();
-    for _ in 0..2 {
+    for _ in 0..4 {
         let rx = img_rx.clone();
         let tx = evt_tx.clone();
         let cache_dir = paths.cache_dir.clone();
         let _ = std::thread::Builder::new()
             .name("sims4cm-images".into())
             .spawn(move || loop {
-                let job = {
+                let job = loop {
                     let guard = match rx.lock() {
                         Ok(g) => g,
-                        Err(_) => break,
+                        Err(_) => return,
                     };
-                    match guard.recv() {
-                        Ok(j) => j,
-                        Err(_) => break,
+                    match guard.try_recv() {
+                        Ok(j) => break j,
+                        Err(mpsc::TryRecvError::Empty) => {
+                            drop(guard);
+                            std::thread::sleep(std::time::Duration::from_millis(15));
+                        }
+                        Err(mpsc::TryRecvError::Disconnected) => return,
                     }
                 };
                 let result = fetch_image_to_cache(&job.url, &cache_dir);
@@ -253,12 +260,16 @@ pub fn spawn(paths: AppPaths) -> (Sender<(u64, Cmd)>, Receiver<Event>) {
                             fraction: None,
                             queue: None,
                         });
-                        let res = service.gallery_search(&locale, &query, offset, limit, order_by, packs);
-                        service.send_result(id, res.map(|(items, has_next)| Payload::Search {
-                            items,
-                            has_next,
-                            offset,
-                        }));
+                        let res =
+                            service.gallery_search(&locale, &query, offset, limit, order_by, packs);
+                        service.send_result(
+                            id,
+                            res.map(|(items, has_next)| Payload::Search {
+                                items,
+                                has_next,
+                                offset,
+                            }),
+                        );
                     }
                     Cmd::Filters { locale } => {
                         let res = GalleryClient::new(&service.http).filters(&locale);
@@ -282,11 +293,7 @@ pub fn spawn(paths: AppPaths) -> (Sender<(u64, Cmd)>, Receiver<Event>) {
                         );
                         // Detail ohne API nur für Installationsstatus – UI nutzt dieses Variant nicht.
                     }
-                    Cmd::Download {
-                        slug,
-                        locale,
-                        tray,
-                    } => {
+                    Cmd::Download { slug, locale, tray } => {
                         let res = service.download(&slug, &locale, &tray, id);
                         service.send_result(id, res);
                     }
@@ -300,7 +307,9 @@ pub fn spawn(paths: AppPaths) -> (Sender<(u64, Cmd)>, Receiver<Event>) {
                         service.send_result(id, res);
                     }
                     Cmd::Scan { tray } => {
-                        let res = service.library(&tray).and_then(|lib| lib.scan().map(Payload::Scan));
+                        let res = service
+                            .library(&tray)
+                            .and_then(|lib| lib.scan().map(Payload::Scan));
                         service.send_result(id, res);
                     }
                     Cmd::Delete {
@@ -401,7 +410,8 @@ pub fn spawn(paths: AppPaths) -> (Sender<(u64, Cmd)>, Receiver<Event>) {
                             let entries = lib.history(200)?;
                             let mut exported = None;
                             if let Some(path) = export {
-                                let json = serde_json::to_string_pretty(&entries).unwrap_or_else(|_| "[]".into());
+                                let json = serde_json::to_string_pretty(&entries)
+                                    .unwrap_or_else(|_| "[]".into());
                                 std::fs::write(&path, json).map_err(|e| {
                                     AppError::new(
                                         ErrorCode::Internal,
@@ -581,14 +591,8 @@ impl Service {
         packs: Vec<String>,
     ) -> Result<(Vec<GallerySummary>, bool), AppError> {
         let client = GalleryClient::new(&self.http);
-        let res = client.search_filtered(
-            query,
-            locale,
-            offset,
-            limit,
-            order_by.as_deref(),
-            &packs,
-        )?;
+        let res =
+            client.search_filtered(query, locale, offset, limit, order_by.as_deref(), &packs)?;
         Ok((res.items, res.has_next))
     }
 
@@ -630,7 +634,11 @@ impl Service {
         self.progress(id, "Details werden geladen …", Some(0.05), None);
         let client = GalleryClient::new(&self.http);
         let detail = client.item_detail(slug)?;
-        let packs: Vec<String> = detail.required_packs.iter().map(|p| p.pack_code.clone()).collect();
+        let packs: Vec<String> = detail
+            .required_packs
+            .iter()
+            .map(|p| p.pack_code.clone())
+            .collect();
         let desc = detail.description.clone().unwrap_or_default();
         let creator = detail
             .creator
@@ -657,7 +665,9 @@ impl Service {
         {
             let lib = self.library(tray)?;
             let existing = lib.scan()?;
-            let guid = sims4cm_gallery::tray::uuid2guid(slug).ok().map(|g| normalize_remote(&g));
+            let guid = sims4cm_gallery::tray::uuid2guid(slug)
+                .ok()
+                .map(|g| normalize_remote(&g));
             let dup = existing.iter().find(|e| {
                 guid.as_deref()
                     .map(|g| e.remote_id.as_deref().map(normalize_remote).as_deref() == Some(g))
@@ -717,10 +727,17 @@ impl Service {
                     }
                     self.progress(
                         id,
-                        &format!("Suche Seite {} … ({} gefunden)", offset / 50 + 1, slugs.len()),
+                        &format!(
+                            "Suche Seite {} … ({} gefunden)",
+                            offset / 50 + 1,
+                            slugs.len()
+                        ),
                         Some(0.05),
                         Some(vec![(
-                            format!("Suche: {}", if query.is_empty() { "Stöbern" } else { &query }),
+                            format!(
+                                "Suche: {}",
+                                if query.is_empty() { "Stöbern" } else { &query }
+                            ),
                             "läuft".into(),
                             1,
                         )]),
@@ -767,7 +784,11 @@ impl Service {
                 cancelled = true;
                 break;
             }
-            let frac = if total > 0 { idx as f32 / total as f32 } else { 0.0 };
+            let frac = if total > 0 {
+                idx as f32 / total as f32
+            } else {
+                0.0
+            };
             self.progress(
                 id,
                 &format!("Wird geladen: {} von {}", idx + 1, total),
@@ -785,8 +806,11 @@ impl Service {
             let result = (|| -> Result<(String, bool), AppError> {
                 let client = GalleryClient::new(&self.http);
                 let detail = client.item_detail(slug)?;
-                let packs: Vec<String> =
-                    detail.required_packs.iter().map(|p| p.pack_code.clone()).collect();
+                let packs: Vec<String> = detail
+                    .required_packs
+                    .iter()
+                    .map(|p| p.pack_code.clone())
+                    .collect();
                 let desc = detail.description.clone().unwrap_or_default();
                 let item = download_item(&self.http, schema(), slug)?;
                 let meta = InstallMeta {
@@ -801,12 +825,7 @@ impl Service {
                 };
                 let lib = self.library(tray)?;
                 let entry = lib.install_downloaded(&item, &meta, false)?;
-                lib.log_history(
-                    "install",
-                    &item.title,
-                    Some(slug),
-                    Some("Batch-Download"),
-                );
+                lib.log_history("install", &item.title, Some(slug), Some("Batch-Download"));
                 Ok((item.title, entry.is_none()))
             })();
             match result {
@@ -864,7 +883,13 @@ impl Service {
         })
     }
 
-    fn progress(&self, id: u64, step: &str, fraction: Option<f32>, queue: Option<Vec<(String, String, i32)>>) {
+    fn progress(
+        &self,
+        id: u64,
+        step: &str,
+        fraction: Option<f32>,
+        queue: Option<Vec<(String, String, i32)>>,
+    ) {
         let _ = self.evt_tx.send(Event::Progress {
             id,
             step: step.to_string(),
@@ -893,15 +918,50 @@ fn cached_image_path(cache_dir: &Path, url: &str) -> Option<PathBuf> {
     None
 }
 
+fn webp_bytes_to_jpeg(bytes: &[u8]) -> Option<Vec<u8>> {
+    let img = image::load_from_memory(bytes).ok()?.to_rgb8();
+    let mut out = Vec::new();
+    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 92);
+    enc.encode_image(&img).ok()?;
+    Some(out)
+}
+
+/// Slint kann WebP nicht direkt laden. Bereits gecachte WebP-Dateien werden
+/// beim Zugriff einmalig nach JPEG umgewandelt, damit auch alte Caches funktionieren.
+fn convert_cached_to_jpeg(cache_dir: &Path, url: &str, path: &Path) -> Option<PathBuf> {
+    let bytes = std::fs::read(path).ok()?;
+    let jpeg = webp_bytes_to_jpeg(&bytes)?;
+    let dir = cache_dir.join("thumbs");
+    std::fs::create_dir_all(&dir).ok()?;
+    let out = dir.join(format!("{}.jpg", sha256_hex(url.as_bytes())));
+    if !out.exists() {
+        std::fs::write(&out, jpeg).ok()?;
+    }
+    Some(out)
+}
+
 fn fetch_image_to_cache(url: &str, cache_dir: &Path) -> Option<String> {
     if url.trim().is_empty() {
         return None;
     }
     if let Some(p) = cached_image_path(cache_dir, url) {
+        let ext = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if ext == "webp" || ext == "img" {
+            if let Some(jpg) = convert_cached_to_jpeg(cache_dir, url, &p) {
+                return Some(jpg.to_string_lossy().to_string());
+            }
+        }
         return Some(p.to_string_lossy().to_string());
     }
     let resp = ureq::get(url)
-        .set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Sims4ContentManager/0.1")
+        .set(
+            "User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Sims4ContentManager/0.1",
+        )
         .set("Accept", "image/jpeg,image/png,image/webp,*/*")
         .timeout(Duration::from_secs(15))
         .call()
@@ -924,6 +984,15 @@ fn fetch_image_to_cache(url: &str, cache_dir: &Path) -> Option<String> {
     };
     let dir = cache_dir.join("thumbs");
     std::fs::create_dir_all(&dir).ok()?;
+    if ext == "webp" || ext == "img" {
+        if let Some(jpeg) = webp_bytes_to_jpeg(&bytes) {
+            let path = dir.join(format!("{}.jpg", sha256_hex(url.as_bytes())));
+            if !path.exists() {
+                std::fs::write(&path, &jpeg).ok()?;
+            }
+            return Some(path.to_string_lossy().to_string());
+        }
+    }
     let path = dir.join(format!("{}.{}", sha256_hex(url.as_bytes()), ext));
     if !path.exists() {
         std::fs::write(&path, &bytes).ok()?;

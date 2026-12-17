@@ -5,7 +5,9 @@
 //!   protobufjs `parseMessageObj` + `encode` in the reference script).
 //! - Generic decode -> tree -> re-encode (FamilyData sim id remapping).
 
-use crate::schema::{is_float_type, is_int32_type, is_long_type, scalar_wire_type, ResolvedType, Schema, WireType};
+use crate::schema::{
+    is_float_type, is_int32_type, is_long_type, scalar_wire_type, ResolvedType, Schema, WireType,
+};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -246,9 +248,7 @@ fn parse_like_js(schema: &Schema, msg_full: &str, obj: &Map<String, Value>) -> V
             let items: Vec<Value> = arr
                 .iter()
                 .map(|item| match (&resolved, item) {
-                    (ResolvedType::Message(sub), Value::Object(o)) => {
-                        parse_like_js(schema, sub, o)
-                    }
+                    (ResolvedType::Message(sub), Value::Object(o)) => parse_like_js(schema, sub, o),
                     _ => coerce_scalar(schema, scope, &field.ty, item),
                 })
                 .collect();
@@ -393,7 +393,9 @@ fn encode_scalar(
         }
         ResolvedType::Message(full) => {
             let encoded = match v {
-                Value::Object(o) => encode_parsed_message(schema, &full, &Value::Object(o.clone()))?,
+                Value::Object(o) => {
+                    encode_parsed_message(schema, &full, &Value::Object(o.clone()))?
+                }
                 Value::Null => Vec::new(),
                 // protobufjs encodes an empty array for a singular message field as an empty message.
                 Value::Array(_) => Vec::new(),
@@ -470,7 +472,11 @@ fn encode_scalar(
     }
 }
 
-fn encode_parsed_message(schema: &Schema, msg_full: &str, value: &Value) -> Result<Vec<u8>, String> {
+fn encode_parsed_message(
+    schema: &Schema,
+    msg_full: &str,
+    value: &Value,
+) -> Result<Vec<u8>, String> {
     let Some(msg) = schema.message(msg_full) else {
         return Err(format!("unknown message {msg_full}"));
     };
@@ -496,7 +502,10 @@ fn encode_parsed_message(schema: &Schema, msg_full: &str, value: &Value) -> Resu
                 Value::Bool(b) => !*b,
                 Value::Number(n) => n.as_f64().unwrap_or(0.0) == 0.0,
                 Value::String(s) => s.is_empty(),
-                Value::Array(a) => a.is_empty() && !matches!(schema.resolve(msg_full, &f.ty), ResolvedType::Message(_)),
+                Value::Array(a) => {
+                    a.is_empty()
+                        && !matches!(schema.resolve(msg_full, &f.ty), ResolvedType::Message(_))
+                }
                 _ => false,
             };
             if !is_default {
@@ -509,7 +518,11 @@ fn encode_parsed_message(schema: &Schema, msg_full: &str, value: &Value) -> Resu
 
 /// Encode a top-level message from EA legacy JSON (camelCase, unknown fields
 /// ignored, defaults filled like the reference script).
-pub fn encode_json_message(schema: &Schema, msg_full: &str, json: &Value) -> Result<Vec<u8>, String> {
+pub fn encode_json_message(
+    schema: &Schema,
+    msg_full: &str,
+    json: &Value,
+) -> Result<Vec<u8>, String> {
     let Some(obj) = json.as_object() else {
         return Err("top-level JSON is not an object".into());
     };
@@ -598,8 +611,12 @@ fn decode_scalar_val(
             "bool" => Ok(DynVal::Bool(r.varint()? != 0)),
             "uint32" | "uint64" | "fixed32" | "fixed64" => match wt {
                 0 => Ok(DynVal::U64(r.varint()?)),
-                5 => Ok(DynVal::U64(u32::from_le_bytes(r.bytes(4)?.try_into().unwrap()) as u64)),
-                1 => Ok(DynVal::U64(u64::from_le_bytes(r.bytes(8)?.try_into().unwrap()))),
+                5 => Ok(DynVal::U64(
+                    u32::from_le_bytes(r.bytes(4)?.try_into().unwrap()) as u64,
+                )),
+                1 => Ok(DynVal::U64(u64::from_le_bytes(
+                    r.bytes(8)?.try_into().unwrap(),
+                ))),
                 _ => Err("bad wire type for uint".into()),
             },
             "int32" | "int64" | "sfixed32" | "sfixed64" => match wt {
@@ -627,7 +644,9 @@ fn decode_scalar_val(
             "double" => Ok(DynVal::F64(f64::from_le_bytes(
                 r.bytes(8)?.try_into().unwrap(),
             ))),
-            "string" => Ok(DynVal::Str(String::from_utf8_lossy(r.len_delimited()?).into_owned())),
+            "string" => Ok(DynVal::Str(
+                String::from_utf8_lossy(r.len_delimited()?).into_owned(),
+            )),
             "bytes" => Ok(DynVal::Bytes(r.len_delimited()?.to_vec())),
             other => Err(format!("unsupported scalar {other}")),
         },
@@ -814,7 +833,9 @@ pub fn encode_dyn_message(schema: &Schema, msg: &DynMsg) -> Result<Vec<u8>, Stri
     };
     let mut out = Vec::new();
     for f in &def.fields {
-        let Some(vals) = msg.fields.get(&f.name) else { continue };
+        let Some(vals) = msg.fields.get(&f.name) else {
+            continue;
+        };
         for v in vals {
             encode_dyn_val(schema, &def.full_name, &f.ty, f.id, v, &mut out)?;
         }
@@ -1022,7 +1043,10 @@ mod tests {
         assert_eq!(ids, vec![Some(5001), Some(5002)]);
         match sims[1] {
             DynVal::Msg(ref m) => {
-                assert_eq!(m.fields.get("significant_other").unwrap()[0].as_u64(), Some(5001))
+                assert_eq!(
+                    m.fields.get("significant_other").unwrap()[0].as_u64(),
+                    Some(5001)
+                )
             }
             _ => panic!(),
         }

@@ -18,6 +18,7 @@ serde_json.workspace = true
 rfd = "0.15"
 arboard = { version = "3", default-features = false }
 ureq.workspace = true
+image.workspace = true
 
 [build-dependencies]
 slint-build = "1.19.1"

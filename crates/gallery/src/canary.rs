@@ -146,10 +146,26 @@ pub fn run_canary(http: &HttpClient, locale: &str) -> CanaryReport {
                 false,
                 e.summary(),
             );
-            c.http_status = e.context.get("http_status").and_then(|v| v.as_u64()).map(|n| n as u16);
-            c.content_type = e.context.get("content_type").and_then(|v| v.as_str()).map(String::from);
-            c.schema_path = e.context.get("schema_path").and_then(|v| v.as_str()).map(String::from);
-            c.snippet = e.context.get("response_snippet").and_then(|v| v.as_str()).map(String::from);
+            c.http_status = e
+                .context
+                .get("http_status")
+                .and_then(|v| v.as_u64())
+                .map(|n| n as u16);
+            c.content_type = e
+                .context
+                .get("content_type")
+                .and_then(|v| v.as_str())
+                .map(String::from);
+            c.schema_path = e
+                .context
+                .get("schema_path")
+                .and_then(|v| v.as_str())
+                .map(String::from);
+            c.snippet = e
+                .context
+                .get("response_snippet")
+                .and_then(|v| v.as_str())
+                .map(String::from);
             checks.push(c);
         }
     }
@@ -216,13 +232,20 @@ pub fn run_canary(http: &HttpClient, locale: &str) -> CanaryReport {
                 }
                 checks.push(c);
             }
-            Err(e) => checks.push(check("item-detail", detail_start, "drift", false, e.summary())),
+            Err(e) => checks.push(check(
+                "item-detail",
+                detail_start,
+                "drift",
+                false,
+                e.summary(),
+            )),
         }
 
         let legacy_start = Instant::now();
         match client.legacy_metadata(&slug) {
             Ok(value) => {
-                let missing = missing_fields(&value, "$", &["remoteId", "type", "name", "metadata"]);
+                let missing =
+                    missing_fields(&value, "$", &["remoteId", "type", "name", "metadata"]);
                 let mut c = check(
                     "tray-item",
                     legacy_start,
@@ -240,7 +263,13 @@ pub fn run_canary(http: &HttpClient, locale: &str) -> CanaryReport {
                 }
                 checks.push(c);
             }
-            Err(e) => checks.push(check("tray-item", legacy_start, "drift", false, e.summary())),
+            Err(e) => checks.push(check(
+                "tray-item",
+                legacy_start,
+                "drift",
+                false,
+                e.summary(),
+            )),
         }
 
         if let Ok(guid) = uuid2guid(&slug) {
@@ -250,7 +279,13 @@ pub fn run_canary(http: &HttpClient, locale: &str) -> CanaryReport {
             let url = http.endpoints.data_url(&f, &guid);
             match http.get_with_headers(&url, None, &[]) {
                 Ok(resp) => {
-                    let mut c = check("payload-cdn", payload_start, "ok", false, format!("200, {} Bytes", resp.body.len()));
+                    let mut c = check(
+                        "payload-cdn",
+                        payload_start,
+                        "ok",
+                        false,
+                        format!("200, {} Bytes", resp.body.len()),
+                    );
                     c.http_status = Some(resp.status);
                     c.content_type = Some(resp.content_type.clone());
                     if resp.body.len() < 9 {
@@ -262,7 +297,12 @@ pub fn run_canary(http: &HttpClient, locale: &str) -> CanaryReport {
                         c.message = "Payload zu kurz".into();
                     } else {
                         // Format: 4 Byte Präfix, u32 LE Länge ab Offset 4, Nutzdaten, ggf. Suffix.
-                        let header_len = u32::from_le_bytes([resp.body[4], resp.body[5], resp.body[6], resp.body[7]]) as usize;
+                        let header_len = u32::from_le_bytes([
+                            resp.body[4],
+                            resp.body[5],
+                            resp.body[6],
+                            resp.body[7],
+                        ]) as usize;
                         let body_len = resp.body.len() - 8;
                         if header_len == 0 || header_len > body_len {
                             c.status = "format".into();
@@ -275,7 +315,13 @@ pub fn run_canary(http: &HttpClient, locale: &str) -> CanaryReport {
                     }
                     checks.push(c);
                 }
-                Err(e) => checks.push(check("payload-cdn", payload_start, "network", false, e.summary())),
+                Err(e) => checks.push(check(
+                    "payload-cdn",
+                    payload_start,
+                    "network",
+                    false,
+                    e.summary(),
+                )),
             }
 
             // 6. Thumbnail-CDN: das erste Bild aus den Detaildaten wäre besser, hier die
@@ -299,19 +345,33 @@ pub fn run_canary(http: &HttpClient, locale: &str) -> CanaryReport {
                         c.breaking = false;
                         c.schema_path = Some("$".into());
                         c.expected = Some("JPEG-Magic FF D8".into());
-                        c.actual = Some(format!("erste Bytes {:02X?}", &resp.body[..resp.body.len().min(4)]));
+                        c.actual = Some(format!(
+                            "erste Bytes {:02X?}",
+                            &resp.body[..resp.body.len().min(4)]
+                        ));
                         c.message = "Thumbnail ist kein JPEG".into();
                     }
                     checks.push(c);
                 }
                 Err(e) => {
                     if e.code == "E-NET-002" {
-                        let mut c = check("thumbnail-cdn", image_start, "drift", false, e.summary());
-                        c.http_status = e.context.get("http_status").and_then(|v| v.as_u64()).map(|n| n as u16);
+                        let mut c =
+                            check("thumbnail-cdn", image_start, "drift", false, e.summary());
+                        c.http_status = e
+                            .context
+                            .get("http_status")
+                            .and_then(|v| v.as_u64())
+                            .map(|n| n as u16);
                         c.breaking = false;
                         checks.push(c);
                     } else {
-                        checks.push(check("thumbnail-cdn", image_start, "network", false, e.summary()));
+                        checks.push(check(
+                            "thumbnail-cdn",
+                            image_start,
+                            "network",
+                            false,
+                            e.summary(),
+                        ));
                     }
                 }
             }
@@ -323,7 +383,10 @@ pub fn run_canary(http: &HttpClient, locale: &str) -> CanaryReport {
         exit_code = 10;
     } else if checks.iter().any(|c| c.status == "network") {
         exit_code = 11;
-    } else if checks.iter().any(|c| c.status == "format" || c.status == "drift") {
+    } else if checks
+        .iter()
+        .any(|c| c.status == "format" || c.status == "drift")
+    {
         exit_code = 12;
     }
     let overall = match exit_code {

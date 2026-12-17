@@ -58,33 +58,62 @@ enum Cmd {
     /// Installierte Inhalte (auch fremde) auflisten
     List,
     /// Inhalte löschen
-    Delete { keys: Vec<String>, #[arg(long)] permanent: bool },
+    Delete {
+        keys: Vec<String>,
+        #[arg(long)]
+        permanent: bool,
+    },
     /// Duplikate/verwaiste Einträge anzeigen
     Duplicates,
     /// Tray-Eintrag validieren
     Validate { key: String },
     /// Backup als ZIP
-    Backup { #[arg(long)] out: PathBuf, keys: Vec<String> },
+    Backup {
+        #[arg(long)]
+        out: PathBuf,
+        keys: Vec<String>,
+    },
     /// ZIP importieren
-    ImportZip { path: PathBuf, #[arg(long)] overwrite: bool },
+    ImportZip {
+        path: PathBuf,
+        #[arg(long)]
+        overwrite: bool,
+    },
     /// Ordner importieren
-    ImportFolder { path: PathBuf, #[arg(long)] overwrite: bool },
+    ImportFolder {
+        path: PathBuf,
+        #[arg(long)]
+        overwrite: bool,
+    },
     /// Verlauf anzeigen
-    History { #[arg(long, default_value_t = 50)] limit: usize },
+    History {
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+    },
     /// Spielversion/GameInfo
     Game,
     /// Store-Packs anzeigen
-    Store { #[arg(long, default_value = "de")] locale: String },
+    Store {
+        #[arg(long, default_value = "de")]
+        locale: String,
+    },
     /// Update prüfen
     Update,
     /// Experimenteller Pack-Download per Manifest
-    PackInstall { code: String, #[arg(long)] manifest: Option<PathBuf> },
+    PackInstall {
+        code: String,
+        #[arg(long)]
+        manifest: Option<PathBuf>,
+    },
     /// Kurze Selbstdiagnose
     Doctor,
 }
 
 fn fail(e: AppError) -> ! {
-    eprintln!("{} {}\n  Was tun: {}\n  Technisch: {}\n  Report: {}", e.code, e.title, e.user_action, e.detail, e.report_id);
+    eprintln!(
+        "{} {}\n  Was tun: {}\n  Technisch: {}\n  Report: {}",
+        e.code, e.title, e.user_action, e.detail, e.report_id
+    );
     std::process::exit(10);
 }
 
@@ -97,37 +126,57 @@ fn main() {
     if cli.selftest {
         let report = sims4cm_gallery::canary::run_canary(&http, "de");
         if cli.json {
-            println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).unwrap_or_default()
+            );
         } else {
             println!("Selbsttest (live): {}", report.summary);
             for c in &report.checks {
-                println!("[{}] {:<24} {} ({} ms)", c.status, c.endpoint, c.message, c.elapsed_ms);
+                println!(
+                    "[{}] {:<24} {} ({} ms)",
+                    c.status, c.endpoint, c.message, c.elapsed_ms
+                );
             }
-            for d in report.drift_messages() { println!("{d}"); }
+            for d in report.drift_messages() {
+                println!("{d}");
+            }
             println!("Exit-Code: {}", report.exit_code);
         }
         std::process::exit(report.exit_code);
     }
     let settings = AppSettings::load(&paths.settings_file);
-    let tray_dir = cli
-        .tray_dir
-        .clone()
-        .or_else(|| detect_tray_dir(&settings));
+    let tray_dir = cli.tray_dir.clone().or_else(|| detect_tray_dir(&settings));
     let open_lib = |tray: PathBuf| -> Library {
         Library::open(&paths.library_db, tray)
             .map(|l| l.with_cache_dir(paths.cache_dir.clone()))
             .unwrap_or_else(|e| fail(e))
     };
     match cli.cmd {
-        Cmd::Search { query, locale, offset, limit } => {
+        Cmd::Search {
+            query,
+            locale,
+            offset,
+            limit,
+        } => {
             let client = GalleryClient::new(&http);
             match client.search_page(&query, &locale, offset, limit) {
                 Ok(res) => {
                     if cli.json {
-                        println!("{}", serde_json::json!({"count": res.items.len(), "hasNext": res.has_next, "items": res.items}));
+                        println!(
+                            "{}",
+                            serde_json::json!({"count": res.items.len(), "hasNext": res.has_next, "items": res.items})
+                        );
                     } else {
                         for it in &res.items {
-                            println!("{}\t{}\t{}\t{}\t{}", it.type_label(), it.name, it.creator_name, it.slug, it.downloads_count);
+                            println!(
+                                "{}\t{}\t{}\t{}\t{}",
+                                it.type_label(),
+                                it.name,
+                                it.creator_name,
+                                it.slug,
+                                it.downloads_count
+                            );
                         }
                         println!("-- {} Treffer, mehr: {}", res.items.len(), res.has_next);
                     }
@@ -135,7 +184,11 @@ fn main() {
                 Err(e) => fail(e),
             }
         }
-        Cmd::Download { input, replace, locale } => {
+        Cmd::Download {
+            input,
+            replace,
+            locale,
+        } => {
             let link = match parse_gallery_input(&input) {
                 Ok(l) => l,
                 Err(e) => {
@@ -149,7 +202,10 @@ fn main() {
                     let client = GalleryClient::new(&http);
                     match client.search_page(&q, &locale, 0, 1) {
                         Ok(r) if !r.items.is_empty() => r.items[0].slug.clone(),
-                        Ok(_) => { eprintln!("Kein Treffer für '{q}'"); std::process::exit(10); }
+                        Ok(_) => {
+                            eprintln!("Kein Treffer für '{q}'");
+                            std::process::exit(10);
+                        }
                         Err(e) => fail(e),
                     }
                 }
@@ -159,7 +215,9 @@ fn main() {
                 }
             };
             let tray = tray_dir.unwrap_or_else(|| {
-                eprintln!("Kein Tray-Ordner gefunden. --tray-dir angeben oder SIMS4_TRAY_DIR setzen.");
+                eprintln!(
+                    "Kein Tray-Ordner gefunden. --tray-dir angeben oder SIMS4_TRAY_DIR setzen."
+                );
                 std::process::exit(11);
             });
             let client = GalleryClient::new(&http);
@@ -169,7 +227,12 @@ fn main() {
                 Ok(item) => {
                     let packs: Vec<String> = detail
                         .as_ref()
-                        .map(|d| d.required_packs.iter().map(|p| p.pack_code.clone()).collect())
+                        .map(|d| {
+                            d.required_packs
+                                .iter()
+                                .map(|p| p.pack_code.clone())
+                                .collect()
+                        })
                         .unwrap_or_default();
                     let meta = InstallMeta {
                         slug: slug.clone(),
@@ -182,7 +245,12 @@ fn main() {
                         description: detail.as_ref().and_then(|d| d.description.clone()),
                     };
                     match lib.install_downloaded(&item, &meta, replace) {
-                        Ok(Some(entry)) => println!("Installiert: {} ({}, {} Dateien)", entry.name, entry.key, entry.files.len()),
+                        Ok(Some(entry)) => println!(
+                            "Installiert: {} ({}, {} Dateien)",
+                            entry.name,
+                            entry.key,
+                            entry.files.len()
+                        ),
                         Ok(None) => println!("Bereits installiert: {}", item.title),
                         Err(e) => fail(e),
                     }
@@ -199,7 +267,10 @@ fn main() {
                         println!("{}", serde_json::to_string_pretty(&entries).unwrap());
                     } else {
                         for e in entries {
-                            println!("{}\t{}\t{}\t{}\t{}\t{}", e.key, e.type_label, e.origin, e.name, e.creator, e.size_bytes);
+                            println!(
+                                "{}\t{}\t{}\t{}\t{}\t{}",
+                                e.key, e.type_label, e.origin, e.name, e.creator, e.size_bytes
+                            );
                         }
                     }
                 }
@@ -209,9 +280,18 @@ fn main() {
         Cmd::Delete { keys, permanent } => {
             let tray = tray_dir.expect("Tray-Ordner");
             let mut lib = open_lib(tray);
-            let to_trash = if permanent { false } else { settings.delete_to_trash };
+            let to_trash = if permanent {
+                false
+            } else {
+                settings.delete_to_trash
+            };
             match lib.delete_keys(&keys, to_trash) {
-                Ok(r) => println!("Gelöscht: {} Einträge, {} Dateien (Papierkorb: {})", r.deleted_keys.len(), r.deleted_files, r.used_trash),
+                Ok(r) => println!(
+                    "Gelöscht: {} Einträge, {} Dateien (Papierkorb: {})",
+                    r.deleted_keys.len(),
+                    r.deleted_files,
+                    r.used_trash
+                ),
                 Err(e) => fail(e),
             }
         }
@@ -221,7 +301,12 @@ fn main() {
             match lib.duplicates() {
                 Ok((groups, orphans)) => {
                     for g in groups {
-                        println!("Duplikat ({}): {} -> {:?}", g.reason, g.names.join(" | "), g.keys);
+                        println!(
+                            "Duplikat ({}): {} -> {:?}",
+                            g.reason,
+                            g.names.join(" | "),
+                            g.keys
+                        );
                     }
                     for o in orphans {
                         println!("Verwaist: {} ({})", o.key, o.name);
@@ -241,7 +326,11 @@ fn main() {
         Cmd::Backup { out, keys } => {
             let tray = tray_dir.expect("Tray-Ordner");
             let lib = open_lib(tray);
-            let sel = if keys.is_empty() { None } else { Some(keys.as_slice()) };
+            let sel = if keys.is_empty() {
+                None
+            } else {
+                Some(keys.as_slice())
+            };
             match lib.backup_zip(sel, &out) {
                 Ok(n) => println!("Backup: {n} Dateien -> {}", out.display()),
                 Err(e) => fail(e),
@@ -269,7 +358,13 @@ fn main() {
             match lib.history(limit) {
                 Ok(h) => {
                     for e in h {
-                        println!("{}\t{}\t{}\t{}", e.ts, e.action, e.item_name, e.detail.unwrap_or_default());
+                        println!(
+                            "{}\t{}\t{}\t{}",
+                            e.ts,
+                            e.action,
+                            e.item_name,
+                            e.detail.unwrap_or_default()
+                        );
                     }
                 }
                 Err(e) => fail(e),
@@ -281,7 +376,10 @@ fn main() {
                 version: settings.game_version_manual.clone(),
                 env: None,
             });
-            println!("{}", serde_json::to_string_pretty(&info).unwrap_or_default());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&info).unwrap_or_default()
+            );
         }
         Cmd::Store { locale } => {
             let game = detect_game(&GameProbeOptions {
@@ -296,7 +394,13 @@ fn main() {
                         println!("{}", serde_json::to_string_pretty(&list).unwrap());
                     } else {
                         for p in list {
-                            println!("{}\t{}\t{}\t{}", p.pack_code.unwrap_or_default(), p.title, p.price.unwrap_or_default(), if p.installed { "installiert" } else { "" });
+                            println!(
+                                "{}\t{}\t{}\t{}",
+                                p.pack_code.unwrap_or_default(),
+                                p.title,
+                                p.price.unwrap_or_default(),
+                                if p.installed { "installiert" } else { "" }
+                            );
                         }
                     }
                 }
@@ -304,7 +408,10 @@ fn main() {
             }
         }
         Cmd::Update => match check_update(&http, env!("CARGO_PKG_VERSION")) {
-            Ok(u) => println!("Version {} verfügbar (neuer: {}): {}", u.version, u.is_newer, u.url),
+            Ok(u) => println!(
+                "Version {} verfügbar (neuer: {}): {}",
+                u.version, u.is_newer, u.url
+            ),
             Err(e) => fail(e),
         },
         Cmd::PackInstall { code, manifest } => {
@@ -320,8 +427,17 @@ fn main() {
                 eprintln!("Kein Spielverzeichnis gefunden (Einstellungen prüfen).");
                 std::process::exit(11);
             };
-            match install_pack_from_manifest(&http, &paths.data_dir, &game_dir, &code, manifest.as_deref()) {
-                Ok(r) => println!("Pack {} installiert: {} Dateien, {} Bytes, Backup: {:?}", r.code, r.files, r.bytes, r.backup_zip),
+            match install_pack_from_manifest(
+                &http,
+                &paths.data_dir,
+                &game_dir,
+                &code,
+                manifest.as_deref(),
+            ) {
+                Ok(r) => println!(
+                    "Pack {} installiert: {} Dateien, {} Bytes, Backup: {:?}",
+                    r.code, r.files, r.bytes, r.backup_zip
+                ),
                 Err(e) => fail(e),
             }
         }

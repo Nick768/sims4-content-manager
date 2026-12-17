@@ -41,7 +41,12 @@ pub fn parse_file_name(name: &str) -> Option<(u32, u64, String, String)> {
     let id = id.trim_start_matches("0x").trim_start_matches("0X");
     let group = u32::from_str_radix(g, 16).ok()?;
     let item_id_num = u64::from_str_radix(id, 16).ok()?;
-    Some((group, item_id_num, format!("0x{:016x}", item_id_num), ext.to_ascii_lowercase()))
+    Some((
+        group,
+        item_id_num,
+        format!("0x{:016x}", item_id_num),
+        ext.to_ascii_lowercase(),
+    ))
 }
 
 fn dyn_str(m: &DynMsg, name: &str) -> Option<String> {
@@ -81,7 +86,9 @@ pub fn type_name(code: u64) -> String {
 }
 
 /// Reads `.trayitem`: 8 byte prefix (4 zero + u32 LE length) + protobuf TrayMetadata.
-pub fn parse_trayitem(bytes: &[u8]) -> Result<(String, String, String, u32, Option<String>), String> {
+pub fn parse_trayitem(
+    bytes: &[u8],
+) -> Result<(String, String, String, u32, Option<String>), String> {
     if bytes.len() < 8 {
         return Err("TrayItem ist zu kurz (< 8 Byte)".into());
     }
@@ -106,7 +113,13 @@ pub fn parse_trayitem(bytes: &[u8]) -> Result<(String, String, String, u32, Opti
             _ => None,
         })
     });
-    Ok((type_name(item_type as u64), name, creator, item_type, remote))
+    Ok((
+        type_name(item_type as u64),
+        name,
+        creator,
+        item_type,
+        remote,
+    ))
 }
 
 /// Scan the Tray directory and group files by the `0x...!0xID` item id.
@@ -212,12 +225,20 @@ pub fn scan_dir(dir: &Path) -> std::io::Result<Vec<ScannedItem>> {
     Ok(out)
 }
 
-fn parse_trayitem_desc(bytes: &[u8]) -> Result<(String, String, String, u32, Option<String>), String> {
+fn parse_trayitem_desc(
+    bytes: &[u8],
+) -> Result<(String, String, String, u32, Option<String>), String> {
     let parsed = parse_trayitem(bytes)?;
     let len = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
     let schema = schema::schema();
     let msg = decode_message(schema, "EA.Sims4.Network.TrayMetadata", &bytes[8..8 + len])?;
-    Ok((parsed.0, parsed.1, dyn_str(&msg, "description").unwrap_or_default(), parsed.3, parsed.4))
+    Ok((
+        parsed.0,
+        parsed.1,
+        dyn_str(&msg, "description").unwrap_or_default(),
+        parsed.3,
+        parsed.4,
+    ))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -240,7 +261,11 @@ pub fn validate_files(dir: &Path, files: &[String]) -> ValidationReport {
                 continue;
             }
         };
-        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        let ext = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
         match ext.as_str() {
             "trayitem" => {
                 has_tray = true;
@@ -248,19 +273,17 @@ pub fn validate_files(dir: &Path, files: &[String]) -> ValidationReport {
                     problems.push(format!("{f}: {e}"));
                 }
             }
-            "bpi" | "rmi" | "sgi" => {
-                match image::load_from_memory(&bytes) {
-                    Ok(img) => {
-                        if ext == "bpi" {
-                            let (w, h) = (img.width(), img.height());
-                            if !((w == 300 && h == 200) || (w == 591 && h == 394)) {
-                                problems.push(format!("{f}: unerwartete Bildgroesse {w}x{h}"));
-                            }
+            "bpi" | "rmi" | "sgi" => match image::load_from_memory(&bytes) {
+                Ok(img) => {
+                    if ext == "bpi" {
+                        let (w, h) = (img.width(), img.height());
+                        if !((w == 300 && h == 200) || (w == 591 && h == 394)) {
+                            problems.push(format!("{f}: unerwartete Bildgroesse {w}x{h}"));
                         }
                     }
-                    Err(e) => problems.push(format!("{f}: Bild unlesbar ({e})")),
                 }
-            }
+                Err(e) => problems.push(format!("{f}: Bild unlesbar ({e})")),
+            },
             "blueprint" | "room" | "householdbinary" => {
                 if bytes.len() < 8 {
                     problems.push(format!("{f}: Datendatei zu kurz"));
@@ -281,7 +304,10 @@ pub fn validate_files(dir: &Path, files: &[String]) -> ValidationReport {
         problems.push("Keine .trayitem-Datei vorhanden".into());
     }
     let _ = schema;
-    ValidationReport { ok: problems.is_empty(), problems }
+    ValidationReport {
+        ok: problems.is_empty(),
+        problems,
+    }
 }
 
 pub fn sha256_hex(data: &[u8]) -> String {

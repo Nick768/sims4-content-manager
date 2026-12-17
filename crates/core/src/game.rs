@@ -139,8 +139,7 @@ pub fn detect_game(opts: &GameProbeOptions) -> GameInfo {
                             .join(".");
                         if let Some(parsed) = GameVersion::parse(&raw) {
                             info.version = Some(parsed);
-                            info.version_source =
-                                Some(format!("Dateiversion von {}", p.display()));
+                            info.version_source = Some(format!("Dateiversion von {}", p.display()));
                             break;
                         }
                     }
@@ -211,7 +210,10 @@ fn install_candidates(opts: &GameProbeOptions, env: &GameEnv) -> Vec<(PathBuf, S
         for (key, value) in [
             (r"HKLM\SOFTWARE\WOW6432Node\Maxis\The Sims 4", "Install Dir"),
             (r"HKLM\SOFTWARE\Maxis\The Sims 4", "Install Dir"),
-            (r"HKLM\SOFTWARE\WOW6432Node\EA Games\The Sims 4", "Install Dir"),
+            (
+                r"HKLM\SOFTWARE\WOW6432Node\EA Games\The Sims 4",
+                "Install Dir",
+            ),
             (r"HKLM\SOFTWARE\EA Games\The Sims 4", "Install Dir"),
             (r"HKCU\Software\Maxis\The Sims 4", "Install Dir"),
         ] {
@@ -398,24 +400,17 @@ mod tests {
         assert!(GameVersion::parse("  v1.103.271.1020\r").is_some());
         assert!(GameVersion::parse("").is_none());
         assert!(GameVersion::parse("abc").is_none());
-        assert!(
-            !GameVersion::parse("1.108.349.1020")
-                .unwrap()
-                .is_older_than(&GameVersion::parse("1.108.349.1020").unwrap())
-        );
-        assert!(
-            GameVersion::parse("1.107.219.1020")
-                .unwrap()
-                .is_older_than(&GameVersion::parse("1.108.349.1020").unwrap())
-        );
+        assert!(!GameVersion::parse("1.108.349.1020")
+            .unwrap()
+            .is_older_than(&GameVersion::parse("1.108.349.1020").unwrap()));
+        assert!(GameVersion::parse("1.107.219.1020")
+            .unwrap()
+            .is_older_than(&GameVersion::parse("1.108.349.1020").unwrap()));
     }
 
     #[test]
     fn detect_from_docs_and_packs() {
-        let tmp = std::env::temp_dir().join(format!(
-            "sims4cm-game-test-{}",
-            std::process::id()
-        ));
+        let tmp = std::env::temp_dir().join(format!("sims4cm-game-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         let game = tmp.join("game");
         let docs = tmp.join("docs");

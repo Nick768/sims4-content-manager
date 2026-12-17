@@ -7,7 +7,9 @@ struct Pe<'a> {
 
 impl<'a> Pe<'a> {
     fn u16(&self, off: usize) -> Option<u16> {
-        self.b.get(off..off + 2).map(|s| u16::from_le_bytes([s[0], s[1]]))
+        self.b
+            .get(off..off + 2)
+            .map(|s| u16::from_le_bytes([s[0], s[1]]))
     }
     fn u32(&self, off: usize) -> Option<u32> {
         self.b
@@ -15,9 +17,9 @@ impl<'a> Pe<'a> {
             .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
     }
     fn u64(&self, off: usize) -> Option<u64> {
-        self.b.get(off..off + 8).map(|s| {
-            u64::from_le_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]])
-        })
+        self.b
+            .get(off..off + 8)
+            .map(|s| u64::from_le_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]))
     }
 }
 
@@ -41,7 +43,7 @@ pub fn pe_file_version(bytes: &[u8]) -> Option<[u16; 4]> {
     let opt = coff + 20;
     let magic = p.u16(opt)?;
     let (dd_off, num_dd_off) = match magic {
-        0x10b => (opt + 96, opt + 92),  // PE32
+        0x10b => (opt + 96, opt + 92),   // PE32
         0x20b => (opt + 112, opt + 108), // PE32+
         _ => return None,
     };

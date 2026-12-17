@@ -697,18 +697,20 @@ export component App inherits Window {
                         padding-bottom: 18px;
                         for row[i] in root.cards-rows : HorizontalLayout {
                             spacing: 16px;
+                            height: 318px;
                             for c in row.items : Rectangle {
                                 horizontal-stretch: 1;
+                                height: 318px;
+                                background: Colors.transparent;
                                 if c.slug != "" : CardView {
                                     card: c;
-                                    horizontal-stretch: 1;
+                                    x: 0px;
+                                    y: 0px;
+                                    width: parent.width;
+                                    height: parent.height;
                                     open => { root.open-detail(c.slug); }
                                     download => { root.download-card(c.slug); }
                                     toggle-select => { root.toggle-gallery-select(c.slug); }
-                                }
-                                if c.slug == "" : Rectangle {
-                                    horizontal-stretch: 1;
-                                    background: Colors.transparent;
                                 }
                             }
                         }

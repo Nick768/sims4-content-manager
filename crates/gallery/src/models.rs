@@ -153,7 +153,9 @@ pub fn parse_gallery_input(input: &str) -> Result<GalleryLink, String> {
     if raw.starts_with("http://") || raw.starts_with("https://") {
         let without_scheme = raw.splitn(2, "://").nth(1).unwrap_or(raw);
         let path_and_query = without_scheme.split_once('/').map(|x| x.1).unwrap_or("");
-        let (path, query) = path_and_query.split_once('?').unwrap_or((path_and_query, ""));
+        let (path, query) = path_and_query
+            .split_once('?')
+            .unwrap_or((path_and_query, ""));
         let lower = path.to_ascii_lowercase();
         if let Some(pos) = lower.find("/gallery/item/") {
             let seg = &path[pos + "/gallery/item/".len()..];
@@ -171,8 +173,15 @@ pub fn parse_gallery_input(input: &str) -> Result<GalleryLink, String> {
                 return Ok(GalleryLink::Hashtag(tag));
             }
         }
-        if let Some(pos) = lower.find("/gallery/user/").or_else(|| lower.find("/gallery/creator/")) {
-            let off = if lower[pos..].starts_with("/gallery/user/") { "/gallery/user/".len() } else { "/gallery/creator/".len() };
+        if let Some(pos) = lower
+            .find("/gallery/user/")
+            .or_else(|| lower.find("/gallery/creator/"))
+        {
+            let off = if lower[pos..].starts_with("/gallery/user/") {
+                "/gallery/user/".len()
+            } else {
+                "/gallery/creator/".len()
+            };
             let seg = &path[pos + off..];
             let who = percent_decode(seg.split(['/', '#']).next().unwrap_or(""));
             if !who.is_empty() {
@@ -201,7 +210,9 @@ pub fn parse_gallery_input(input: &str) -> Result<GalleryLink, String> {
     }
     // Naked slug: base64 (may include + / =) or GUID.
     let looks_slug = raw.len() >= 8
-        && raw.chars().all(|c| c.is_ascii_alphanumeric() || "+/=_-".contains(c));
+        && raw
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+/=_-".contains(c));
     if looks_slug {
         Ok(GalleryLink::Item(raw.to_string()))
     } else if raw.starts_with('#') && raw.len() > 1 {
@@ -248,13 +259,27 @@ mod tests {
 
     #[test]
     fn parses_gallery_links() {
-        assert!(matches!(parse_gallery_input("https://www.ea.com/de/games/the-sims/the-sims-4/gallery/item/aQMmuKtSQgqAptgX6kOgoQ%3D%3D").unwrap(), GalleryLink::Item(s) if s == "aQMmuKtSQgqAptgX6kOgoQ=="));
-        assert!(matches!(parse_gallery_input("https://www.ea.com/games/the-sims/the-sims-4/gallery/item/kg6jZCJjTaa86uCUk%2Bmy4Q%3D%3D").unwrap(), GalleryLink::Item(s) if s == "kg6jZCJjTaa86uCUk+my4Q=="));
-        assert!(matches!(parse_gallery_input("https://www.ea.com/de/games/the-sims/the-sims-4/gallery/hashtag/weihnachten").unwrap(), GalleryLink::Hashtag(s) if s == "weihnachten"));
-        assert!(matches!(parse_gallery_input("https://www.ea.com/de/games/the-sims/the-sims-4/gallery/user/abc123").unwrap(), GalleryLink::Creator(s) if s == "abc123"));
-        assert!(matches!(parse_gallery_input("#cozy").unwrap(), GalleryLink::Hashtag(s) if s == "cozy"));
-        assert!(matches!(parse_gallery_input("aQMmuKtSQgqAptgX6kOgoQ==").unwrap(), GalleryLink::Item(s) if s == "aQMmuKtSQgqAptgX6kOgoQ=="));
-        assert!(matches!(parse_gallery_input("Christmas Cafe").unwrap(), GalleryLink::Search(s) if s == "Christmas Cafe"));
+        assert!(
+            matches!(parse_gallery_input("https://www.ea.com/de/games/the-sims/the-sims-4/gallery/item/aQMmuKtSQgqAptgX6kOgoQ%3D%3D").unwrap(), GalleryLink::Item(s) if s == "aQMmuKtSQgqAptgX6kOgoQ==")
+        );
+        assert!(
+            matches!(parse_gallery_input("https://www.ea.com/games/the-sims/the-sims-4/gallery/item/kg6jZCJjTaa86uCUk%2Bmy4Q%3D%3D").unwrap(), GalleryLink::Item(s) if s == "kg6jZCJjTaa86uCUk+my4Q==")
+        );
+        assert!(
+            matches!(parse_gallery_input("https://www.ea.com/de/games/the-sims/the-sims-4/gallery/hashtag/weihnachten").unwrap(), GalleryLink::Hashtag(s) if s == "weihnachten")
+        );
+        assert!(
+            matches!(parse_gallery_input("https://www.ea.com/de/games/the-sims/the-sims-4/gallery/user/abc123").unwrap(), GalleryLink::Creator(s) if s == "abc123")
+        );
+        assert!(
+            matches!(parse_gallery_input("#cozy").unwrap(), GalleryLink::Hashtag(s) if s == "cozy")
+        );
+        assert!(
+            matches!(parse_gallery_input("aQMmuKtSQgqAptgX6kOgoQ==").unwrap(), GalleryLink::Item(s) if s == "aQMmuKtSQgqAptgX6kOgoQ==")
+        );
+        assert!(
+            matches!(parse_gallery_input("Christmas Cafe").unwrap(), GalleryLink::Search(s) if s == "Christmas Cafe")
+        );
         assert!(parse_gallery_input("https://example.com/foo").is_err());
     }
 }

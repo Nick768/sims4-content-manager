@@ -81,10 +81,7 @@ pub enum WireType {
 }
 
 pub fn is_long_type(ty: &str) -> bool {
-    matches!(
-        ty,
-        "sint64" | "uint64" | "int64" | "sfixed64" | "fixed64"
-    )
+    matches!(ty, "sint64" | "uint64" | "int64" | "sfixed64" | "fixed64")
 }
 
 pub fn is_int32_type(ty: &str) -> bool {
@@ -254,13 +251,19 @@ mod tests {
         assert_eq!(tray.field("remote_id").unwrap().id, 3);
         assert_eq!(tray.field("metadata").unwrap().ty, "SpecificData");
         assert!(s.message("EA.Sims4.Network.FamilyData").is_some());
-        assert!(s.message("EA.Sims4.Network.TrayMetadata.SpecificData").is_some());
+        assert!(s
+            .message("EA.Sims4.Network.TrayMetadata.SpecificData")
+            .is_some());
         assert!(matches!(
             s.resolve("EA.Sims4.Network.TrayMetadata", "SpecificData"),
             ResolvedType::Message(_)
         ));
         assert_eq!(
-            s.enum_value("EA.Sims4.Network.TrayMetadata", "ExchangeItemTypes", "EXCHANGE_BLUEPRINT"),
+            s.enum_value(
+                "EA.Sims4.Network.TrayMetadata",
+                "ExchangeItemTypes",
+                "EXCHANGE_BLUEPRINT"
+            ),
             Some(2)
         );
     }
