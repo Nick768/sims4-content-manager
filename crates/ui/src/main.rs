@@ -12,7 +12,7 @@ use sims4cm_store::open_url;
 use sims4cm_tray::{ContentEntry, DuplicateGroup, HistoryEntry, ValidationReport};
 use slint::{Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,6 +23,21 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use worker::{BatchSource, Cmd, Event, Payload, Service};
 
 mod worker;
+
+#[derive(Clone)]
+struct ReqPack {
+    code: String,
+    name: String,
+    kind: String,
+}
+
+#[derive(Clone)]
+struct PendingDownload {
+    slug: String,
+    locale: String,
+    tray: PathBuf,
+    from_detail: bool,
+}
 
 type RowModel = Rc<VecModel<GalleryRow>>;
 type ContentModel = Rc<VecModel<ContentItem>>;
@@ -68,6 +83,11 @@ struct State {
     last_detail_slug: Option<String>,
     detail_slug: String,
     detail_images: Vec<String>,
+    detail_required_packs: Vec<ReqPack>,
+    detail_missing_packs: Vec<ReqPack>,
+    pending_download: Option<PendingDownload>,
+    pack_queue: VecDeque<ReqPack>,
+    pack_total: usize,
     update_checked_this_session: bool,
     dup_keys_all: Vec<String>,
 }
@@ -111,6 +131,11 @@ impl State {
             last_detail_slug: None,
             detail_images: Vec::new(),
             detail_slug: String::new(),
+            detail_required_packs: Vec::new(),
+            detail_missing_packs: Vec::new(),
+            pending_download: None,
+            pack_queue: VecDeque::new(),
+            pack_total: 0,
             update_checked_this_session: false,
             dup_keys_all: Vec::new(),
         }
@@ -137,6 +162,27 @@ impl State {
             ),
         );
         None
+    }
+
+    fn missing_detail_packs(&self) -> Vec<ReqPack> {
+        let installed: HashSet<String> = self
+            .game
+            .packs
+            .iter()
+            .map(|c| c.to_ascii_uppercase())
+            .collect();
+        self.detail_required_packs
+            .iter()
+            .filter(|p| !p.code.is_empty() && !installed.contains(&p.code.to_ascii_uppercase()))
+            .cloned()
+            .collect()
+    }
+
+    fn game_dir_for_packs(&self) -> Option<PathBuf> {
+        self.game
+            .install_dir
+            .clone()
+            .or_else(|| self.settings.game_dir.clone())
     }
 
     fn refresh_installed_ids(&mut self) {
@@ -600,7 +646,15 @@ fn handle_event(ui: &App, st_rc: &Rc<RefCell<State>>, ev: Event) {
         }
         Event::Failed { id, error } => {
             let kind = st.pending.remove(&id).unwrap_or(0);
-            if kind == 0 || kind == 1 || kind == 2 || kind == 10 || kind == 11 {
+            if kind == 0
+                || kind == 1
+                || kind == 2
+                || kind == 10
+                || kind == 11
+                || kind == 20
+                || kind == 21
+                || kind == 40
+            {
                 ui.set_busy(false);
                 ui.set_busy_fraction(0.0);
             }
@@ -609,6 +663,26 @@ fn handle_event(ui: &App, st_rc: &Rc<RefCell<State>>, ev: Event) {
             }
             if kind == 20 {
                 ui.set_detail_download_label("Herunterladen".into());
+            }
+            if kind == 21 {
+                st.pending_download = None;
+            }
+            if kind == 40 {
+                st.pack_queue.clear();
+                st.pack_total = 0;
+                ui.set_detail_download_label("Herunterladen".into());
+                if let Some(pd) = st.pending_download.take() {
+                    msg(
+                        ui,
+                        0,
+                        format!(
+                            "Pack-Installation fehlgeschlagen ({}). Inhalt wird trotzdem geladen …",
+                            error.title
+                        ),
+                    );
+                    begin_download(ui, &mut st, pd);
+                    return;
+                }
             }
             if kind == 31 {
                 ui.set_store_loading(false);
@@ -731,6 +805,30 @@ fn handle_payload(ui: &App, st: &mut State, kind: u64, payload: Payload) {
             } else {
                 apply_detail(ui, st, &detail, installed);
             }
+            if kind == 21 {
+                if let Some(pd) = st.pending_download.take() {
+                    if pd.slug == detail.slug {
+                        let missing = st.missing_detail_packs();
+                        if missing.is_empty() {
+                            begin_download(ui, st, pd);
+                        } else {
+                            ui.set_busy(false);
+                            ui.set_busy_fraction(0.0);
+                            st.detail_missing_packs = missing.clone();
+                            open_dependency_dialog(ui, &detail.name, &missing, st);
+                            st.pending_download = Some(pd);
+                        }
+                    } else {
+                        ui.set_busy(false);
+                        ui.set_busy_fraction(0.0);
+                        st.pending_download = Some(pd);
+                    }
+                } else {
+                    ui.set_busy(false);
+                    ui.set_busy_fraction(0.0);
+                }
+                return;
+            }
             ui.set_show_detail(true);
             let urls: Vec<String> = detail.images.clone();
             for url in urls {
@@ -744,7 +842,7 @@ fn handle_payload(ui: &App, st: &mut State, kind: u64, payload: Payload) {
         } => {
             ui.set_busy(false);
             ui.set_busy_fraction(0.0);
-            ui.set_detail_download_label("Herunterladen".into());
+            ui.set_detail_download_label("Nochmal laden (ersetzt nicht)".into());
             if already {
                 ui.set_success_title("Schon da!".into());
                 ui.set_success_text(format!("{title} ist bereits in deiner Bibliothek.").into());
@@ -1020,6 +1118,32 @@ fn handle_payload(ui: &App, st: &mut State, kind: u64, payload: Payload) {
             }
         }
         Payload::PackInstalled(report) => {
+            if kind == 40 {
+                let code = report.code.to_ascii_uppercase();
+                if !st.game.packs.iter().any(|c| c.eq_ignore_ascii_case(&code)) {
+                    st.game.packs.push(code);
+                }
+                msg(
+                    ui,
+                    0,
+                    format!(
+                        "Pack {} installiert ({} Dateien).",
+                        report.code, report.files
+                    ),
+                );
+                st.pack_queue.pop_front();
+                if st.pack_queue.is_empty() {
+                    if let Some(pd) = st.pending_download.take() {
+                        begin_download(ui, st, pd);
+                    } else {
+                        ui.set_busy(false);
+                        ui.set_busy_fraction(0.0);
+                    }
+                } else {
+                    start_next_pack(ui, st);
+                }
+                return;
+            }
             msg(
                 ui,
                 0,
@@ -1224,11 +1348,27 @@ fn apply_detail(
     ui.set_detail_image1(slint::Image::default());
     ui.set_detail_image2(slint::Image::default());
     ui.set_detail_image3(slint::Image::default());
+    st.detail_required_packs = detail
+        .required_packs
+        .iter()
+        .map(|p| ReqPack {
+            code: p.pack_code.clone(),
+            name: p.display_name.clone(),
+            kind: p.pack_type.clone(),
+        })
+        .collect();
+    let missing_packs = st.missing_detail_packs();
+    st.detail_missing_packs = missing_packs.clone();
     let mut packs = Vec::new();
     let mut missing = Vec::new();
-    let installed_packs: HashSet<String> = st.game.packs.iter().cloned().collect();
+    let installed_packs: HashSet<String> = st
+        .game
+        .packs
+        .iter()
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
     for p in &detail.required_packs {
-        let ok = installed_packs.contains(&p.pack_code);
+        let ok = installed_packs.contains(&p.pack_code.to_ascii_uppercase());
         if !ok {
             missing.push(p.display_name.clone());
         }
@@ -1265,6 +1405,89 @@ fn apply_detail(
         }
         .into(),
     );
+}
+
+fn open_dependency_dialog(ui: &App, title: &str, missing: &[ReqPack], st: &State) {
+    let items: Vec<PackItem> = missing
+        .iter()
+        .map(|p| PackItem {
+            name: p.name.clone().into(),
+            kind: p.kind.clone().into(),
+            status: "Fehlt".into(),
+            ok: false,
+        })
+        .collect();
+    ui.set_dependency_title(format!("„{}“", title).into());
+    ui.set_dependency_summary(
+        format!(
+            "Es fehlen {} Erweiterung(en). Sollen sie mitinstalliert werden? Vor der Installation wird ein Backup angelegt.",
+            missing.len()
+        )
+        .into(),
+    );
+    ui.set_dependency_packs(ModelRc::new(VecModel::from(items)));
+    ui.set_dependency_can_install(st.game_dir_for_packs().is_some());
+    ui.set_show_dependency_dialog(true);
+}
+
+fn begin_download(ui: &App, st: &mut State, pd: PendingDownload) {
+    ui.set_busy(true);
+    ui.set_busy_text("Download wird vorbereitet …".into());
+    ui.set_busy_fraction(0.0);
+    if pd.from_detail {
+        ui.set_detail_download_label("Wird geladen …".into());
+    }
+    let id = st.send(Cmd::Download {
+        slug: pd.slug,
+        locale: pd.locale,
+        tray: pd.tray,
+    });
+    st.pending.insert(id, 20);
+}
+
+fn start_next_pack(ui: &App, st: &mut State) {
+    let Some(next) = st.pack_queue.front().cloned() else {
+        if let Some(pd) = st.pending_download.take() {
+            begin_download(ui, st, pd);
+        } else {
+            ui.set_busy(false);
+            ui.set_busy_fraction(0.0);
+        }
+        return;
+    };
+    let Some(game_dir) = st.game_dir_for_packs() else {
+        st.pack_queue.clear();
+        st.pack_total = 0;
+        st.pending_download = None;
+        ui.set_busy(false);
+        ui.set_busy_fraction(0.0);
+        set_error(
+            ui,
+            &AppError::new(
+                sims4cm_core::error::ErrorCode::Pack,
+                "Spielordner nicht gefunden",
+                "Stelle den Spielordner in den Einstellungen ein.",
+                "Ohne Spielordner können fehlende Packs nicht installiert werden",
+            ),
+        );
+        return;
+    };
+    let done = st.pack_total.saturating_sub(st.pack_queue.len());
+    let idx = done + 1;
+    ui.set_busy(true);
+    ui.set_busy_text(
+        format!(
+            "Pack {}/{}: {} wird geladen …",
+            idx, st.pack_total, next.name
+        )
+        .into(),
+    );
+    ui.set_busy_fraction((done as f32) / ((st.pack_total + 1) as f32));
+    let id = st.send(Cmd::PackInstall {
+        code: next.code.clone(),
+        game_dir,
+    });
+    st.pending.insert(id, 40);
 }
 
 fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
@@ -1436,6 +1659,8 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                 ui.set_detail_pack_summary("".into());
                 ui.set_show_detail(true);
             }
+            s.detail_required_packs.clear();
+            s.detail_missing_packs.clear();
             let id = s.send(Cmd::Detail {
                 slug: slug.to_string(),
                 tray,
@@ -1464,12 +1689,28 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                 return;
             }
             let locale = locale_of(&s);
-            ui.set_detail_download_label("Wird geladen …".into());
-            ui.set_busy(true);
-            ui.set_busy_text("Download wird vorbereitet …".into());
-            ui.set_busy_fraction(0.0);
-            let id = s.send(Cmd::Download { slug, locale, tray });
-            s.pending.insert(id, 20);
+            let missing = s.missing_detail_packs();
+            if !missing.is_empty() {
+                let title = ui.get_detail_title().to_string();
+                open_dependency_dialog(&ui, &title, &missing, &s);
+                s.pending_download = Some(PendingDownload {
+                    slug,
+                    locale,
+                    tray,
+                    from_detail: true,
+                });
+                return;
+            }
+            begin_download(
+                &ui,
+                &mut s,
+                PendingDownload {
+                    slug,
+                    locale,
+                    tray,
+                    from_detail: true,
+                },
+            );
         });
     }
     {
@@ -1483,15 +1724,78 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                 None => return,
             };
             let locale = locale_of(&s);
-            ui.set_busy(true);
-            ui.set_busy_text("Download wird vorbereitet …".into());
-            ui.set_busy_fraction(0.0);
-            let id = s.send(Cmd::Download {
-                slug: slug.to_string(),
+            let slug = slug.to_string();
+            s.pending_download = Some(PendingDownload {
+                slug: slug.clone(),
                 locale,
-                tray,
+                tray: tray.clone(),
+                from_detail: false,
             });
-            s.pending.insert(id, 20);
+            ui.set_busy(true);
+            ui.set_busy_text("Abhängigkeiten werden geprüft …".into());
+            ui.set_busy_fraction(0.0);
+            let id = s.send(Cmd::Detail { slug, tray });
+            s.pending.insert(id, 21);
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let st = st.clone();
+        ui.on_dependency_cancel(move || {
+            let ui = w.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            ui.set_show_dependency_dialog(false);
+            if ui.get_busy() && s.pack_queue.is_empty() {
+                ui.set_busy(false);
+                ui.set_busy_fraction(0.0);
+            }
+            s.pending_download = None;
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let st = st.clone();
+        ui.on_dependency_content_only(move || {
+            let ui = w.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            ui.set_show_dependency_dialog(false);
+            if let Some(pd) = s.pending_download.take() {
+                begin_download(&ui, &mut s, pd);
+            }
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let st = st.clone();
+        ui.on_dependency_install_all(move || {
+            let ui = w.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            ui.set_show_dependency_dialog(false);
+            let Some(pd) = s.pending_download.take() else {
+                return;
+            };
+            let missing = s.missing_detail_packs();
+            if missing.is_empty() {
+                begin_download(&ui, &mut s, pd);
+                return;
+            }
+            if s.game_dir_for_packs().is_none() {
+                s.pending_download = Some(pd);
+                set_error(
+                    &ui,
+                    &AppError::new(
+                        sims4cm_core::error::ErrorCode::Pack,
+                        "Spielordner nicht gefunden",
+                        "Stelle den Spielordner in den Einstellungen ein.",
+                        "Ohne Spielordner können fehlende Packs nicht installiert werden",
+                    ),
+                );
+                return;
+            }
+            s.pack_total = missing.len();
+            s.pack_queue = missing.into_iter().collect();
+            s.pending_download = Some(pd);
+            start_next_pack(&ui, &mut s);
         });
     }
     {
