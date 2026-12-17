@@ -273,21 +273,21 @@ component HeaderButton inherits Rectangle {
     in property <string> label;
     in property <bool> active: false;
     callback clicked();
-    min-width: 116px;
+    min-width: 92px;
     height: 54px;
     border-radius: 14px;
     background: root.active ? #ffffff : (touch.has-hover ? #2e6d52 : Colors.transparent);
     Text {
         text: root.label;
-        font-size: 18px;
+        font-size: 16px;
         font-weight: root.active ? 700 : 600;
         color: root.active ? Theme.green : #ffffff;
         horizontal-alignment: center;
         vertical-alignment: center;
         width: 100%;
         height: 100%;
-        padding-left: 14px;
-        padding-right: 14px;
+        padding-left: 10px;
+        padding-right: 10px;
         overflow: elide;
     }
     touch := TouchArea {
@@ -663,7 +663,7 @@ export component App inherits Window {
                 HeaderButton { label: "Mods"; active: root.page == 4; clicked => { root.nav(4); } }
                 HeaderButton { label: "Fehler"; active: root.page == 5; clicked => { root.nav(5); } }
                 HeaderButton { label: "Store"; active: root.page == 2; clicked => { root.nav(2); } }
-                HeaderButton { label: "⚙ Einstellungen"; active: root.page == 3; clicked => { root.nav(3); } }
+                HeaderButton { label: "Einstellungen"; active: root.page == 3; clicked => { root.nav(3); } }
             }
         }
 
