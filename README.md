@@ -11,6 +11,22 @@ clientseitig als Tray-Dateien rekonstruiert.
   (`bundle.min.json`) als Referenz/Orakel für die Rust-Portierung.
 - **[spike/](spike/)** – UI-Spike (Slint vs. egui) mit Messwerten; Entscheidung: Slint.
 
+## Screenshots
+
+Screenshots aus der Windows-Test-VM (Beispielinhalte/Testdaten):
+
+![Galerie: Suche nach „Weihnachten“ mit Ergebnissen](docs/screenshots/galerie.png)
+
+*Galerie – Suche, Filter und Ergebnis-Karten; bei größerem Fenster werden mehr Karten pro Zeile angezeigt.*
+
+![Meine Sachen: installierte Inhalte verwalten](docs/screenshots/meine-sachen.png)
+
+*Meine Sachen – installierte Tray-Inhalte mit Suche, Auswahl, Backup und Verlauf.*
+
+![Mods verwalten: aktive, deaktivierte und geprüfte Mods](docs/screenshots/mods.png)
+
+*Mods – lokaler Mod-Ordner mit Status, Prüfung und „zuerst gesehen“-Zeitpunkten.*
+
 ## Funktionen
 
 - **Galerie durchsuchen** (`drop-api.ea.com`): Suchbegriff, Typ, Sortierung, Pack-Filter,
@@ -27,6 +43,8 @@ clientseitig als Tray-Dateien rekonstruiert.
   Pack-Download per Manifest (`data/packs/<CODE>.json`) mit Backup.
 - **Spielversion**: erkennt Installation und liest die Version aus der Spiel-Binary
   (Anzeige, keine Blockade). Fehlt das Spiel, läuft der Galerie-Modus vollständig.
+- **Spielstart**: Ist die Sims-4-EXE auffindbar, erscheint oben rechts ein Play-Button,
+  der das Spiel direkt startet – ohne zusätzliches Konsolenfenster.
 - **Mods**: lokaler Mod-Manager für den Mods-Ordner – rekursiver Scan von
   `.package`/`.ts4script` (Größe, Datum, SHA-256, DBPF-/ZIP-Headerprüfung),
   Duplikate und Namenskonflikte, Warnungen (zu tiefe Skripte, unbekannte Endungen),
