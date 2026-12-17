@@ -1,3 +1,4 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 //! Slint-Oberfläche (Software-Renderer) für den Sims-4-Inhaltsmanager.
 
 slint::include_modules!();
@@ -224,6 +225,18 @@ fn normalize(s: &str) -> String {
         .filter(|c| c.is_ascii_alphanumeric())
         .flat_map(|c| c.to_lowercase())
         .collect()
+}
+
+
+fn game_executable(install_dir: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    let dir = install_dir?;
+    for name in ["Game/Bin/TS4_x64.exe", "Game/Bin/TS4.exe", "TS4_x64.exe"] {
+        let p = dir.join(name);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
 }
 
 fn msg(ui: &App, kind: i32, text: impl Into<SharedString>) {
@@ -1114,6 +1127,7 @@ fn handle_payload(ui: &App, st: &mut State, kind: u64, payload: Payload) {
                 .map(|v| v.display())
                 .unwrap_or_else(|| "Unbekannt".into());
             ui.set_game_found(info.install_dir.is_some() || info.version.is_some());
+            ui.set_game_exe_found(game_executable(info.install_dir.as_deref()).is_some());
             let text = match &info.version {
                 Some(v) => {
                     let src = info.version_source.clone().unwrap_or_default();
@@ -2241,17 +2255,11 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
         ui.on_launch_game(move || {
             let ui = w.upgrade().unwrap();
             let s = st.borrow();
-            let install = s.game.install_dir.clone();
+            let exe = game_executable(s.game.install_dir.as_deref());
             let mut launched = false;
-            if let Some(dir) = install {
-                for name in ["Game/Bin/TS4_x64.exe", "Game/Bin/TS4.exe", "TS4_x64.exe"] {
-                    let p = dir.join(name);
-                    if p.is_file() {
-                        let _ = std::process::Command::new(p).spawn();
-                        launched = true;
-                        break;
-                    }
-                }
+            if let Some(p) = exe {
+                let _ = std::process::Command::new(p).spawn();
+                launched = true;
             }
             if !launched {
                 msg(
