@@ -101,11 +101,7 @@ pub fn fetch_store_products(
         let price = extract_json_string(block, "\"displayPrice\":\"")
             .map(|s| unescape_json(&s))
             .map(|p| p.replace("\\u00a0", " "));
-        let norm = normalize_name(&title);
-        let pack_code = code_by_name
-            .iter()
-            .find(|(n, _)| n == &norm || norm.contains(n) || n.contains(&norm))
-            .map(|(_, c)| c.clone());
+        let pack_code = match_pack_code(&title, &slug, &code_by_name);
         let installed = pack_code
             .as_ref()
             .map(|c| installed_codes.contains(c))
@@ -151,16 +147,98 @@ pub fn fetch_store_products(
 }
 
 fn normalize_name(s: &str) -> String {
-    let s = s
-        .to_lowercase()
-        .replace("the sims™ 4", "")
-        .replace("the sims 4", "")
-        .replace("the sims", "")
-        .replace('™', "")
-        .replace('®', "");
+    let mut s = s.to_lowercase();
+    for brand in [
+        "the sims™ 4",
+        "the sims 4",
+        "the sims",
+        "die sims™ 4",
+        "die sims 4",
+        "die sims",
+        "sims 4",
+        "sims™ 4",
+    ] {
+        s = s.replace(brand, "");
+    }
+    for noise in ['™', '®', '©', '-', '–', '—', ':', '·', '_'] {
+        s = s.replace(noise, " ");
+    }
+    s = s.replace('&', "and");
     s.chars()
         .filter(|c| c.is_alphanumeric())
         .collect::<String>()
+}
+
+fn normalize_slug(slug: &str) -> String {
+    let s = slug.to_lowercase().replace('-', " ");
+    normalize_name(&s)
+}
+
+/// Match a store product to a gallery pack code.
+///
+/// Store titles are localized (e.g. "Die Sims™ 4 Jahreszeiten"), while the EA
+/// slug and the gallery catalog are English. Therefore the slug is the primary
+/// key; localized titles are only a fallback.
+fn match_pack_code(
+    title: &str,
+    slug: &str,
+    code_by_name: &[(String, String)],
+) -> Option<String> {
+    // Some EA slugs carry the pack code directly (e.g. `...-ep18`).
+    for part in slug.split(['-', '_']) {
+        let lower = part.to_ascii_lowercase();
+        if lower.len() >= 3
+            && lower.len() <= 5
+            && (lower.starts_with("ep") || lower.starts_with("gp") || lower.starts_with("sp"))
+            && lower[2..].chars().all(|c| c.is_ascii_digit())
+        {
+            let code = lower.to_ascii_uppercase();
+            if code_by_name.iter().any(|(_, c)| c == &code) {
+                return Some(code);
+            }
+        }
+    }
+    // A few packs have unrelated marketing display names in the gallery filter.
+    let alias = match slug {
+        "the-sims-4-romantic-garden-stuff" => Some("SP06"),
+        "the-sims-4-movie-hangout-stuff" => Some("SP05"),
+        _ => None,
+    };
+    if let Some(code) = alias {
+        if code_by_name.iter().any(|(_, c)| c == code) {
+            return Some(code.to_string());
+        }
+    }
+    let title_norm = normalize_name(title);
+    let slug_norm = normalize_slug(slug);
+    let mut best: Option<(usize, String)> = None;
+    let mut consider = |score: usize, code: &str| {
+        if score >= 5 && best.as_ref().map(|(s, _)| score > *s).unwrap_or(true) {
+            best = Some((score, code.to_string()));
+        }
+    };
+    for (name, code) in code_by_name {
+        if name.is_empty() {
+            continue;
+        }
+        let common = |a: &str, b: &str| {
+            if a == b {
+                Some(a.len() * 4)
+            } else if a.len() >= 5 && b.len() >= 5 && (a.contains(b) || b.contains(a)) {
+                Some(a.len().min(b.len()) * 2)
+            } else {
+                None
+            }
+        };
+        if let Some(score) = common(&title_norm, name) {
+            consider(score, code);
+        }
+        if let Some(score) = common(&slug_norm, name) {
+            // Slug matches are more reliable than localized title matches.
+            consider(score + 1, code);
+        }
+    }
+    best.map(|(_, c)| c)
 }
 
 fn extract_json_string(s: &str, key: &str) -> Option<String> {
@@ -591,6 +669,39 @@ mod tests {
     #[test]
     fn name_normalization_matches_pack() {
         assert_eq!(normalize_name("The Sims™ 4 Get to Work"), "gettowork");
+        assert_eq!(normalize_name("Die Sims™ 4 Jahreszeiten"), "jahreszeiten");
+        let catalog = vec![
+            ("seasons".to_string(), "EP05".to_string()),
+            ("starwarsjourneytobatuu".to_string(), "GP09".to_string()),
+            ("lovestruck".to_string(), "EP16".to_string()),
+            ("catsanddogs".to_string(), "EP04".to_string()),
+        ];
+        assert_eq!(
+            match_pack_code("Die Sims™ 4 Jahreszeiten", "the-sims-4-seasons", &catalog).as_deref(),
+            Some("EP05")
+        );
+        assert_eq!(
+            match_pack_code(
+                "Die Sims™ 4 Star Wars™: Reise nach Batuu-Gameplay-Pack",
+                "the-sims-4-star-wars-journey-to-batuu-game-pack",
+                &catalog
+            )
+            .as_deref(),
+            Some("GP09")
+        );
+        assert_eq!(
+            match_pack_code("Die Sims™ 4 Verliebt-Erweiterungspack", "the-sims-4-lovestruck-expansion-pack", &catalog).as_deref(),
+            Some("EP16")
+        );
+        assert_eq!(
+            match_pack_code("Die Sims™ 4 Hunde & Katzen", "the-sims-4-cats-and-dogs", &catalog).as_deref(),
+            Some("EP04")
+        );
+        let cat2 = vec![("projectobsessions".into(), "EP18".into())];
+        assert_eq!(
+            match_pack_code("Die Sims™ 4 Vom Hobby zum Business", "the-sims-4-project-obsessions-ep18", &cat2).as_deref(),
+            Some("EP18")
+        );
         assert_eq!(pack_kind("ep"), "Erweiterungspack");
     }
 

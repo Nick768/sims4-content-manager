@@ -6,6 +6,7 @@ use sims4cm_core::game::{detect_game, scan_packs, GameProbeOptions};
 use sims4cm_core::http::HttpClient;
 use sims4cm_core::logging::append_log;
 use sims4cm_core::paths::AppPaths;
+use sims4cm_diagnostics::{analyze_logs, delete_mods, scan_mods, toggle_mod, LogAnalysis, ModScan};
 use sims4cm_gallery::canary::{run_canary, CanaryReport};
 use sims4cm_gallery::client::GalleryClient;
 use sims4cm_gallery::fetch::download_item;
@@ -120,6 +121,22 @@ pub enum Cmd {
         slug: String,
         tray: PathBuf,
     },
+    ModsScan {
+        mods_dir: PathBuf,
+    },
+    ModsToggle {
+        mods_dir: PathBuf,
+        path: PathBuf,
+    },
+    ModsDelete {
+        mods_dir: PathBuf,
+        paths: Vec<PathBuf>,
+        to_trash: bool,
+    },
+    LogsScan {
+        docs_dir: PathBuf,
+        mods_dir: Option<PathBuf>,
+    },
 }
 
 pub enum Payload {
@@ -176,6 +193,11 @@ pub enum Payload {
         path: Option<String>,
     },
     Canary(CanaryReport),
+    Mods {
+        scan: ModScan,
+        note: String,
+    },
+    Logs(LogAnalysis),
     None,
 }
 
@@ -481,6 +503,67 @@ pub fn spawn(paths: AppPaths) -> (Sender<(u64, Cmd)>, Receiver<Event>) {
                             Ok(Payload::Canary(report))
                         })();
                         service.send_result(id, res);
+                    }
+                    Cmd::ModsScan { mods_dir } => {
+                        let scan = scan_mods(&mods_dir);
+                        service.send_result(
+                            id,
+                            Ok(Payload::Mods {
+                                scan,
+                                note: String::new(),
+                            }),
+                        );
+                    }
+                    Cmd::ModsToggle { mods_dir, path } => {
+                        let res = (|| {
+                            let note = match toggle_mod(&path) {
+                                Ok(new_path) => {
+                                    let name = new_path
+                                        .file_name()
+                                        .map(|n| n.to_string_lossy().to_string())
+                                        .unwrap_or_default();
+                                    if name.to_ascii_lowercase().ends_with(".disabled") {
+                                        format!("Deaktiviert: {name}")
+                                    } else {
+                                        format!("Aktiviert: {name}")
+                                    }
+                                }
+                                Err(e) => format!("Umschalten fehlgeschlagen: {e}"),
+                            };
+                            let scan = scan_mods(&mods_dir);
+                            Ok(Payload::Mods { scan, note })
+                        })();
+                        service.send_result(id, res);
+                    }
+                    Cmd::ModsDelete {
+                        mods_dir,
+                        paths,
+                        to_trash,
+                    } => {
+                        let res = (|| {
+                            let report = delete_mods(&paths, to_trash);
+                            let note = if report.failed.is_empty() {
+                                format!(
+                                    "{} Datei(en) gelöscht{}",
+                                    report.deleted_files,
+                                    if report.used_trash { " (Papierkorb)" } else { "" }
+                                )
+                            } else {
+                                format!(
+                                    "{} gelöscht, {} fehlgeschlagen: {}",
+                                    report.deleted_files,
+                                    report.failed.len(),
+                                    report.failed.join("; ")
+                                )
+                            };
+                            let scan = scan_mods(&mods_dir);
+                            Ok(Payload::Mods { scan, note })
+                        })();
+                        service.send_result(id, res);
+                    }
+                    Cmd::LogsScan { docs_dir, mods_dir } => {
+                        let analysis = analyze_logs(&docs_dir, mods_dir.as_deref());
+                        service.send_result(id, Ok(Payload::Logs(analysis)));
                     }
                 }
             }

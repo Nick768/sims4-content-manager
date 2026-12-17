@@ -4,7 +4,8 @@ slint::include_modules!();
 
 use sims4cm_core::error::AppError;
 use sims4cm_core::game::GameInfo;
-use sims4cm_core::paths::{detect_tray_dir, AppPaths};
+use sims4cm_core::paths::{detect_mods_dir, detect_tray_dir, docs_dir_from_tray, AppPaths};
+use sims4cm_diagnostics::{LogAnalysis, ModScan};
 use sims4cm_core::settings::AppSettings;
 use sims4cm_gallery::models::{GalleryFilters, GallerySummary};
 use sims4cm_gallery::tray::uuid2guid;
@@ -90,12 +91,20 @@ struct State {
     pack_total: usize,
     update_checked_this_session: bool,
     dup_keys_all: Vec<String>,
+    // Mods
+    mods_dir: Option<PathBuf>,
+    mods: Option<ModScan>,
+    mods_query: String,
+    pending_mod_delete: Option<String>,
+    // Fehlerprotokolle
+    logs: Option<LogAnalysis>,
 }
 
 impl State {
     fn new(paths: AppPaths, tx: Sender<(u64, Cmd)>) -> Self {
         let settings = AppSettings::load(&paths.settings_file);
         let tray = detect_tray_dir(&settings);
+        let mods_dir = detect_mods_dir(&settings, tray.as_deref());
         State {
             paths,
             settings,
@@ -138,6 +147,11 @@ impl State {
             pack_total: 0,
             update_checked_this_session: false,
             dup_keys_all: Vec::new(),
+            mods_dir,
+            mods: None,
+            mods_query: String::new(),
+            pending_mod_delete: None,
+            logs: None,
         }
     }
 
@@ -525,6 +539,14 @@ fn main() -> Result<(), slint::PlatformError> {
             .unwrap_or_default()
             .into(),
     );
+    ui.set_settings_mods_text(
+        st.borrow()
+            .mods_dir
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default()
+            .into(),
+    );
     ui.set_settings_version_text(
         st.borrow()
             .settings
@@ -579,6 +601,20 @@ fn main() -> Result<(), slint::PlatformError> {
             game_dir: None,
         });
         s.pending.insert(store_id, 102);
+        if let Some(m) = s.mods_dir.clone() {
+            ui.set_mods_dir_text(m.display().to_string().into());
+            let id = s.send(Cmd::ModsScan { mods_dir: m });
+            s.pending.insert(id, 40);
+        }
+        if let Some(docs) = docs_dir_from_tray(s.tray.as_deref()) {
+            ui.set_logs_dir_text(docs.display().to_string().into());
+            let mods = s.mods_dir.clone();
+            let id = s.send(Cmd::LogsScan {
+                docs_dir: docs,
+                mods_dir: mods,
+            });
+            s.pending.insert(id, 41);
+        }
     }
 
     // Ereignis-Polling (100 ms)
@@ -1224,10 +1260,172 @@ fn handle_payload(ui: &App, st: &mut State, kind: u64, payload: Payload) {
             }
         }
         Payload::Canary(_) => {}
+        Payload::Mods { scan, note } => {
+            st.mods = Some(scan);
+            ui.set_mods_loading(false);
+            refresh_mods_ui(ui, st, &note);
+        }
+        Payload::Logs(analysis) => {
+            st.logs = Some(analysis);
+            ui.set_logs_loading(false);
+            refresh_logs_ui(ui, st);
+        }
     }
 }
 
 fn st_rc_unused() {}
+
+fn fmt_size(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / 1024.0 / 1024.0)
+    } else if bytes >= 1024 {
+        format!("{:.0} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+fn fmt_when(modified: Option<i64>) -> String {
+    let Some(ts) = modified else {
+        return "Datum unbekannt".into();
+    };
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let diff = (now - ts).max(0);
+    if diff < 3600 {
+        "vor wenigen Minuten".into()
+    } else if diff < 86_400 {
+        format!("vor {} Std.", diff / 3600)
+    } else if diff < 86_400 * 30 {
+        format!("vor {} Tagen", diff / 86_400)
+    } else {
+        format!("vor {} Monaten", diff / (86_400 * 30))
+    }
+}
+
+fn mod_kind_label(kind: &str) -> &'static str {
+    match kind {
+        "package" => "PKG",
+        "script" => "PY",
+        "other" => "DATEI",
+        _ => "MOD",
+    }
+}
+
+fn refresh_mods_ui(ui: &App, st: &mut State, note: &str) {
+    let Some(scan) = &st.mods else {
+        return;
+    };
+    ui.set_mods_dir_text(scan.mods_dir.display().to_string().into());
+    let s = &scan.summary;
+    ui.set_mods_total(s.total as i32);
+    ui.set_mods_enabled(s.enabled as i32);
+    ui.set_mods_disabled(s.disabled as i32);
+    ui.set_mods_packages(s.packages as i32);
+    ui.set_mods_scripts(s.scripts as i32);
+    ui.set_mods_warnings(s.warnings as i32);
+    ui.set_mods_invalid(s.invalid as i32);
+    ui.set_mods_duplicates(s.duplicates as i32);
+    ui.set_mods_conflicts(scan.name_conflicts.len() as i32);
+    let status = if !scan.exists {
+        format!("Mods-Ordner nicht gefunden: {} – bitte in den Einstellungen wählen.", scan.mods_dir.display())
+    } else if note.is_empty() {
+        format!(
+            "{} Mods gefunden: {} aktiv, {} deaktiviert, {} auffällig, {} Duplikat(e), {} Namenskonflikt(e).",
+            s.total, s.enabled, s.disabled, s.invalid, s.duplicates, scan.name_conflicts.len()
+        )
+    } else {
+        format!("{note} · jetzt {} Mods im Ordner.", s.total)
+    };
+    ui.set_mods_status(status.into());
+    let q = st.mods_query.to_lowercase();
+    let items: Vec<ModItem> = scan
+        .entries
+        .iter()
+        .filter(|e| {
+            q.is_empty()
+                || e.name.to_lowercase().contains(&q)
+                || e.rel.to_lowercase().contains(&q)
+                || e.folder.to_lowercase().contains(&q)
+        })
+        .map(|e| {
+            let state = if !e.enabled {
+                "Deaktiviert".to_string()
+            } else if !e.valid {
+                "Beschädigt/ungültig".to_string()
+            } else if !e.issues.is_empty() {
+                "Aktiv – Hinweis".to_string()
+            } else {
+                "Aktiv".to_string()
+            };
+            ModItem {
+                key: e.path.to_string_lossy().to_string().into(),
+                title: e.name.clone().into(),
+                folder: if e.folder.is_empty() {
+                    "Mods".into()
+                } else {
+                    e.folder.clone().into()
+                },
+                kind: mod_kind_label(&e.kind).into(),
+                size: fmt_size(e.size).into(),
+                meta: fmt_when(e.modified).into(),
+                state: state.into(),
+                issues: e.issues.join(" · ").into(),
+                toggle_label: if e.enabled { "Deaktivieren" } else { "Aktivieren" }.into(),
+                enabled: e.enabled,
+                valid: e.valid,
+            }
+        })
+        .collect();
+    ui.set_mod_items(ModelRc::new(VecModel::from(items)));
+}
+
+fn refresh_logs_ui(ui: &App, st: &mut State) {
+    let Some(analysis) = &st.logs else {
+        return;
+    };
+    ui.set_logs_dir_text(analysis.docs_dir.display().to_string().into());
+    ui.set_logs_count(analysis.logs.len() as i32);
+    let suspect = analysis
+        .logs
+        .iter()
+        .filter(|l| !l.suspected_mods.is_empty() || !l.not_installed.is_empty())
+        .count();
+    let missing = analysis
+        .logs
+        .iter()
+        .flat_map(|l| l.not_installed.iter())
+        .collect::<HashSet<_>>()
+        .len();
+    ui.set_logs_suspect_count(suspect as i32);
+    ui.set_logs_missing_count(missing as i32);
+    let status = if analysis.logs.is_empty() {
+        format!("Keine Fehlerprotokolle gefunden ({} Protokolldateien geprüft).", analysis.scanned_logs)
+    } else {
+        format!(
+            "{} Fehlerprotokoll(e) gefunden, davon {} mit Hinweis auf Mods. {} Protokolldateien geprüft.",
+            analysis.logs.len(), suspect, analysis.scanned_logs
+        )
+    };
+    ui.set_logs_status(status.into());
+    let items: Vec<LogItem> = analysis
+        .logs
+        .iter()
+        .map(|l| LogItem {
+            key: l.log_path.to_string_lossy().to_string().into(),
+            title: l.title.clone().into(),
+            kind: l.kind.clone().into(),
+            when: fmt_when(l.modified).into(),
+            summary: l.summary.clone().into(),
+            suspected: l.suspected_mods.join(", ").into(),
+            missing: l.not_installed.join(", ").into(),
+            details: l.details.join("\n").into(),
+        })
+        .collect();
+    ui.set_log_items(ModelRc::new(VecModel::from(items)));
+}
 
 fn meta(ui: &App, text: &str) {
     ui.set_success_title(text.into());
@@ -1518,6 +1716,24 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                     s.pending.insert(id, 31);
                 }
                 ui.set_store_loading(true);
+            }
+            if page == 4 {
+                if let Some(m) = s.mods_dir.clone() {
+                    ui.set_mods_loading(true);
+                    let id = s.send(Cmd::ModsScan { mods_dir: m });
+                    s.pending.insert(id, 40);
+                }
+            }
+            if page == 5 {
+                if let Some(docs) = docs_dir_from_tray(s.tray.as_deref()) {
+                    ui.set_logs_loading(true);
+                    let mods = s.mods_dir.clone();
+                    let id = s.send(Cmd::LogsScan {
+                        docs_dir: docs,
+                        mods_dir: mods,
+                    });
+                    s.pending.insert(id, 41);
+                }
             }
         });
     }
@@ -2542,12 +2758,29 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                 let mut s = st.borrow_mut();
                 s.settings.tray_dir = Some(dir.clone());
                 s.tray = Some(dir.clone());
+                if s.settings.mods_dir.is_none() {
+                    s.mods_dir = detect_mods_dir(&s.settings, Some(&dir));
+                    if let Some(m) = &s.mods_dir {
+                        ui.set_settings_mods_text(m.display().to_string().into());
+                        ui.set_mods_dir_text(m.display().to_string().into());
+                    }
+                }
                 ui.set_settings_tray_text(dir.display().to_string().into());
                 ui.set_tray_found(true);
                 ui.set_tray_status_text(format!("Tray: {}", dir.display()).into());
                 let _ = s.settings.save(&s.paths.settings_file);
                 let id = s.send(Cmd::Scan { tray: dir });
                 s.pending.insert(id, 0);
+                if let Some(m) = s.mods_dir.clone() {
+                    let id = s.send(Cmd::ModsScan { mods_dir: m });
+                    s.pending.insert(id, 40);
+                }
+                if let Some(docs) = docs_dir_from_tray(s.tray.as_deref()) {
+                    ui.set_logs_dir_text(docs.display().to_string().into());
+                    let mods = s.mods_dir.clone();
+                    let id = s.send(Cmd::LogsScan { docs_dir: docs, mods_dir: mods });
+                    s.pending.insert(id, 41);
+                }
             }
         });
     }
@@ -2608,6 +2841,13 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
             } else {
                 Some(version_text)
             };
+            let mods_text = ui.get_settings_mods_text().trim().to_string();
+            s.settings.mods_dir = if mods_text.is_empty() {
+                None
+            } else {
+                Some(PathBuf::from(mods_text))
+            };
+            s.mods_dir = detect_mods_dir(&s.settings, s.tray.as_deref());
             match s.settings.save(&s.paths.settings_file) {
                 Ok(_) => msg(&ui, 0, "Einstellungen gespeichert."),
                 Err(e) => msg(
@@ -2629,6 +2869,17 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                 s.pending.insert(id, 0);
             } else {
                 ui.set_tray_found(false);
+            }
+            if let Some(m) = s.mods_dir.clone() {
+                ui.set_mods_dir_text(m.display().to_string().into());
+                let id = s.send(Cmd::ModsScan { mods_dir: m });
+                s.pending.insert(id, 40);
+            }
+            if let Some(docs) = docs_dir_from_tray(s.tray.as_deref()) {
+                ui.set_logs_dir_text(docs.display().to_string().into());
+                let mods = s.mods_dir.clone();
+                let id = s.send(Cmd::LogsScan { docs_dir: docs, mods_dir: mods });
+                s.pending.insert(id, 41);
             }
         });
     }
@@ -2660,6 +2911,203 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
         ui.on_settings_open_logs(move || {
             let s = st.borrow();
             let _ = sims4cm_store::open_folder(&s.paths.logs_dir);
+        });
+    }
+    // ---------- Mods ----------
+    {
+        let w = ui.as_weak();
+        let st = st.clone();
+        ui.on_mods_refresh(move || {
+            let ui = w.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            let Some(m) = s.mods_dir.clone() else {
+                msg(&ui, 1, "Kein Mods-Ordner bekannt – bitte in den Einstellungen wählen.");
+                return;
+            };
+            ui.set_mods_loading(true);
+            let id = s.send(Cmd::ModsScan { mods_dir: m });
+            s.pending.insert(id, 40);
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let st = st.clone();
+        ui.on_mods_filter_edited(move |text| {
+            let mut s = st.borrow_mut();
+            s.mods_query = text.to_string();
+            if let Some(ui) = w.upgrade() {
+                refresh_mods_ui(&ui, &mut s, "");
+            }
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let st = st.clone();
+        ui.on_mods_clear_filter(move || {
+            let ui = w.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            s.mods_query.clear();
+            ui.set_mods_filter_text("".into());
+            refresh_mods_ui(&ui, &mut s, "");
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let st = st.clone();
+        ui.on_mods_toggle(move |key| {
+            let ui = w.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            let Some(m) = s.mods_dir.clone() else { return; };
+            ui.set_mods_loading(true);
+            let id = s.send(Cmd::ModsToggle {
+                mods_dir: m,
+                path: PathBuf::from(key.as_str()),
+            });
+            s.pending.insert(id, 40);
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let st = st.clone();
+        ui.on_mods_delete(move |key| {
+            let ui = w.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            s.pending_mod_delete = Some(key.to_string());
+            ui.set_mod_delete_label(key.into());
+            ui.set_show_mod_delete(true);
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let st = st.clone();
+        ui.on_mods_confirm_delete(move || {
+            let ui = w.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            ui.set_show_mod_delete(false);
+            let Some(key) = s.pending_mod_delete.take() else { return; };
+            let Some(m) = s.mods_dir.clone() else { return; };
+            ui.set_mods_loading(true);
+            let to_trash = s.settings.delete_to_trash;
+            let id = s.send(Cmd::ModsDelete {
+                mods_dir: m,
+                paths: vec![PathBuf::from(key)],
+                to_trash,
+            });
+            s.pending.insert(id, 40);
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let st = st.clone();
+        ui.on_mods_cancel_delete(move || {
+            let ui = w.upgrade().unwrap();
+            st.borrow_mut().pending_mod_delete = None;
+            ui.set_show_mod_delete(false);
+        });
+    }
+    {
+        let st = st.clone();
+        ui.on_mods_open_folder(move || {
+            let s = st.borrow();
+            if let Some(m) = &s.mods_dir {
+                let _ = std::fs::create_dir_all(m);
+                let _ = sims4cm_store::open_folder(m);
+            }
+        });
+    }
+    // ---------- Fehlerprotokolle ----------
+    {
+        let w = ui.as_weak();
+        let st = st.clone();
+        ui.on_logs_refresh(move || {
+            let ui = w.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            let Some(docs) = docs_dir_from_tray(s.tray.as_deref()) else {
+                msg(&ui, 1, "Sims-4-Ordner nicht gefunden – bitte in den Einstellungen wählen.");
+                return;
+            };
+            ui.set_logs_loading(true);
+            let mods = s.mods_dir.clone();
+            let id = s.send(Cmd::LogsScan {
+                docs_dir: docs,
+                mods_dir: mods,
+            });
+            s.pending.insert(id, 41);
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let st = st.clone();
+        ui.on_logs_open(move |key| {
+            let ui = w.upgrade().unwrap();
+            let s = st.borrow();
+            let Some(analysis) = &s.logs else { return; };
+            if let Some(l) = analysis
+                .logs
+                .iter()
+                .find(|l| l.log_path.to_string_lossy() == key.as_str())
+            {
+                ui.set_log_detail_title(format!("{} · {}", l.title, l.kind).into());
+                ui.set_log_detail_summary(l.summary.clone().into());
+                ui.set_log_detail_suspected(
+                    if l.suspected_mods.is_empty() {
+                        "Verdächtige Mods: keine eindeutigen Treffer".to_string()
+                    } else {
+                        format!("Verdächtige Mods: {}", l.suspected_mods.join(", "))
+                    }
+                    .into(),
+                );
+                ui.set_log_detail_missing(
+                    if l.not_installed.is_empty() {
+                        "Fehlende Dateien: keine".to_string()
+                    } else {
+                        format!("Fehlende Dateien: {}", l.not_installed.join(", "))
+                    }
+                    .into(),
+                );
+                let mut details = l.details.clone();
+                if !l.referenced_files.is_empty() {
+                    details.push("\nErwähnte Dateien:\n".to_string());
+                    details.extend(l.referenced_files.iter().cloned());
+                }
+                ui.set_log_detail_details(details.join("\n").into());
+                ui.set_show_log_detail(true);
+            }
+        });
+    }
+    {
+        let w = ui.as_weak();
+        ui.on_logs_close_detail(move || {
+            w.upgrade().unwrap().set_show_log_detail(false);
+        });
+    }
+    {
+        let st = st.clone();
+        ui.on_logs_open_folder(move || {
+            let s = st.borrow();
+            if let Some(docs) = docs_dir_from_tray(s.tray.as_deref()) {
+                let _ = sims4cm_store::open_folder(&docs);
+            }
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let st = st.clone();
+        ui.on_settings_browse_mods(move || {
+            let ui = w.upgrade().unwrap();
+            if let Some(dir) = rfd::FileDialog::new()
+                .set_title("Sims-4-Mods-Ordner wählen")
+                .pick_folder()
+            {
+                let mut s = st.borrow_mut();
+                s.settings.mods_dir = Some(dir.clone());
+                s.mods_dir = Some(dir.clone());
+                ui.set_settings_mods_text(dir.display().to_string().into());
+                ui.set_mods_dir_text(dir.display().to_string().into());
+                let _ = s.settings.save(&s.paths.settings_file);
+                let id = s.send(Cmd::ModsScan { mods_dir: dir });
+                s.pending.insert(id, 40);
+            }
         });
     }
 }
