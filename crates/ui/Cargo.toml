@@ -12,6 +12,7 @@ sims4cm-core = { path = "../core" }
 sims4cm-gallery = { path = "../gallery" }
 sims4cm-tray = { path = "../tray" }
 sims4cm-store = { path = "../store" }
+sims4cm-diagnostics = { path = "../diagnostics" }
 slint = { version = "1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-2"] }
 serde.workspace = true
 serde_json.workspace = true

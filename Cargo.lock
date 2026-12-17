@@ -4053,6 +4053,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sims4cm-diagnostics"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sims4cm-core",
+ "trash",
+]
+
+[[package]]
 name = "sims4cm-gallery"
 version = "0.1.0"
 dependencies = [
@@ -4102,6 +4114,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sims4cm-core",
+ "sims4cm-diagnostics",
  "sims4cm-gallery",
  "sims4cm-store",
  "sims4cm-tray",

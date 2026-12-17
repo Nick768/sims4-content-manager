@@ -10,6 +10,8 @@ pub struct AppSettings {
     pub tray_dir: Option<PathBuf>,
     /// Override for the game install directory.
     pub game_dir: Option<PathBuf>,
+    /// Override for the Mods folder (usually Documents/Electronic Arts/The Sims 4/Mods).
+    pub mods_dir: Option<PathBuf>,
     /// Manual game version override (wins over auto-detection).
     pub game_version_manual: Option<String>,
     pub locale: String,
@@ -26,6 +28,7 @@ impl Default for AppSettings {
         AppSettings {
             tray_dir: None,
             game_dir: None,
+            mods_dir: None,
             game_version_manual: None,
             locale: "de".into(),
             delete_to_trash: true,

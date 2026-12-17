@@ -97,6 +97,31 @@ export struct ValidationItem {
     detail: string,
 }
 
+export struct ModItem {
+    key: string,
+    title: string,
+    folder: string,
+    kind: string,
+    size: string,
+    meta: string,
+    state: string,
+    issues: string,
+    toggle-label: string,
+    enabled: bool,
+    valid: bool,
+}
+
+export struct LogItem {
+    key: string,
+    title: string,
+    kind: string,
+    when: string,
+    summary: string,
+    suspected: string,
+    missing: string,
+    details: string,
+}
+
 component AppButton inherits Rectangle {
     in property <string> label;
     in property <bool> primary: false;
@@ -450,6 +475,39 @@ export component App inherits Window {
     in-out property <bool> show-validation: false;
     in-out property <string> validation-summary;
 
+    // Mods
+    in-out property <[ModItem]> mod-items;
+    in-out property <string> mods-status: "";
+    in-out property <string> mods-dir-text: "";
+    in-out property <string> mods-filter-text: "";
+    in-out property <int> mods-total: 0;
+    in-out property <int> mods-enabled: 0;
+    in-out property <int> mods-disabled: 0;
+    in-out property <int> mods-packages: 0;
+    in-out property <int> mods-scripts: 0;
+    in-out property <int> mods-warnings: 0;
+    in-out property <int> mods-invalid: 0;
+    in-out property <int> mods-duplicates: 0;
+    in-out property <int> mods-conflicts: 0;
+    in-out property <bool> mods-loading: false;
+    in-out property <bool> show-mod-delete: false;
+    in-out property <string> mod-delete-label: "";
+
+    // Fehlerprotokolle
+    in-out property <[LogItem]> log-items;
+    in-out property <string> logs-status: "";
+    in-out property <string> logs-dir-text: "";
+    in-out property <int> logs-count: 0;
+    in-out property <int> logs-suspect-count: 0;
+    in-out property <int> logs-missing-count: 0;
+    in-out property <bool> logs-loading: false;
+    in-out property <bool> show-log-detail: false;
+    in-out property <string> log-detail-title: "";
+    in-out property <string> log-detail-summary: "";
+    in-out property <string> log-detail-suspected: "";
+    in-out property <string> log-detail-missing: "";
+    in-out property <string> log-detail-details: "";
+
     // Store
     in-out property <[StoreItem]> store-items;
     in-out property <bool> store-loading: false;
@@ -478,6 +536,7 @@ export component App inherits Window {
     in-out property <string> delete-label: "";
     in-out property <string> delete-path-text; // "ausgewählt" oder Eintragsname
     in-out property <string> settings-tray-text;
+    in-out property <string> settings-mods-text;
     in-out property <string> settings-game-text;
     in-out property <string> settings-version-text;
     in-out property <int> settings-locale-index: 0;
@@ -540,6 +599,20 @@ export component App inherits Window {
     callback content-import-folder();
     callback content-open-tray();
 
+    callback mods-refresh();
+    callback mods-filter-edited(string);
+    callback mods-clear-filter();
+    callback mods-toggle(string);
+    callback mods-delete(string);
+    callback mods-confirm-delete();
+    callback mods-cancel-delete();
+    callback mods-open-folder();
+
+    callback logs-refresh();
+    callback logs-open(string);
+    callback logs-close-detail();
+    callback logs-open-folder();
+
     callback store-load();
     callback store-open-url(string);
     callback store-install(string, string);
@@ -551,6 +624,7 @@ export component App inherits Window {
     callback dependency-cancel();
 
     callback settings-browse-tray();
+    callback settings-browse-mods();
     callback settings-browse-game();
     callback settings-save();
     callback settings-check-update();
@@ -586,6 +660,8 @@ export component App inherits Window {
                 Rectangle { horizontal-stretch: 1; background: Colors.transparent; }
                 HeaderButton { label: "Galerie"; active: root.page == 0; clicked => { root.nav(0); } }
                 HeaderButton { label: "Meine Sachen"; active: root.page == 1; clicked => { root.nav(1); } }
+                HeaderButton { label: "Mods"; active: root.page == 4; clicked => { root.nav(4); } }
+                HeaderButton { label: "Fehler"; active: root.page == 5; clicked => { root.nav(5); } }
                 HeaderButton { label: "Store"; active: root.page == 2; clicked => { root.nav(2); } }
                 HeaderButton { label: "⚙ Einstellungen"; active: root.page == 3; clicked => { root.nav(3); } }
             }
@@ -1045,6 +1121,20 @@ export component App inherits Window {
                         border-radius: 16px; background: Theme.panel; border-width: 1px; border-color: Theme.border;
                         VerticalLayout {
                             padding: 18px; spacing: 10px;
+                            Text { text: "Mods-Ordner"; font-size: 20px; font-weight: 700; color: Theme.ink; }
+                            Text { text: "Dort liegen deine Mods (.package, .ts4script). Wird automatisch aus dem Sims-4-Ordner abgeleitet."; font-size: 14px; color: Theme.muted; wrap: word-wrap; }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                TextInput { text: root.settings-mods-text; placeholder: "Automatisch (Dokumente\\Electronic Arts\\The Sims 4\\Mods)"; horizontal-stretch: 1; edited(t) => { root.settings-mods-text = t; } }
+                                AppButton { label: "Ordner suchen"; clicked => { root.settings-browse-mods(); } }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        border-radius: 16px; background: Theme.panel; border-width: 1px; border-color: Theme.border;
+                        VerticalLayout {
+                            padding: 18px; spacing: 10px;
                             Text { text: "Spiel & Version"; font-size: 20px; font-weight: 700; color: Theme.ink; }
                             Text {
                                 text: "Installierte Spielversion: " + root.game-version-text;
@@ -1131,6 +1221,199 @@ export component App inherits Window {
                         }
                     }
                     Rectangle { height: 18px; background: Colors.transparent; }
+                }
+            }
+        }
+
+        // ---------- Seite 4: Mods ----------
+        if root.page == 4 : Rectangle {
+            vertical-stretch: 1;
+            background: Theme.bg;
+            VerticalLayout {
+                padding: 22px;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        spacing: 2px;
+                        Text { text: "Mods verwalten"; font-size: 26px; font-weight: 800; color: Theme.ink; }
+                        Text { text: root.mods-dir-text; font-size: 13px; color: Theme.muted; overflow: elide; }
+                    }
+                    Rectangle { horizontal-stretch: 1; background: Colors.transparent; }
+                    AppButton { label: "📂 Ordner öffnen"; compact: true; clicked => { root.mods-open-folder(); } }
+                    AppButton { label: "🔄 Neu einlesen"; compact: true; primary: true; enabled: !root.mods-loading; clicked => { root.mods-refresh(); } }
+                }
+
+                Text {
+                    text: root.mods-loading ? "Mods-Ordner wird gelesen …" : root.mods-status;
+                    font-size: 15px;
+                    font-weight: 600;
+                    color: root.mods-loading ? Theme.muted : Theme.green;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Rectangle { height: 64px; horizontal-stretch: 1; border-radius: 12px; background: Theme.panel; border-width: 1px; border-color: Theme.border; VerticalLayout { alignment: center; padding-left: 14px; Text { text: root.mods-total; font-size: 22px; font-weight: 800; color: Theme.ink; } Text { text: "Gesamt"; font-size: 12px; color: Theme.muted; } } }
+                    Rectangle { height: 64px; horizontal-stretch: 1; border-radius: 12px; background: Theme.green-soft; border-width: 1px; border-color: Theme.border; VerticalLayout { alignment: center; padding-left: 14px; Text { text: root.mods-enabled; font-size: 22px; font-weight: 800; color: Theme.green; } Text { text: "Aktiv"; font-size: 12px; color: Theme.muted; } } }
+                    Rectangle { height: 64px; horizontal-stretch: 1; border-radius: 12px; background: Theme.amber-soft; border-width: 1px; border-color: Theme.border; VerticalLayout { alignment: center; padding-left: 14px; Text { text: root.mods-disabled; font-size: 22px; font-weight: 800; color: Theme.amber; } Text { text: "Deaktiviert"; font-size: 12px; color: Theme.muted; } } }
+                    Rectangle { height: 64px; horizontal-stretch: 1; border-radius: 12px; background: Theme.panel; border-width: 1px; border-color: Theme.border; VerticalLayout { alignment: center; padding-left: 14px; Text { text: root.mods-packages; font-size: 22px; font-weight: 800; color: Theme.ink; } Text { text: "Package"; font-size: 12px; color: Theme.muted; } } }
+                    Rectangle { height: 64px; horizontal-stretch: 1; border-radius: 12px; background: Theme.panel; border-width: 1px; border-color: Theme.border; VerticalLayout { alignment: center; padding-left: 14px; Text { text: root.mods-scripts; font-size: 22px; font-weight: 800; color: Theme.ink; } Text { text: "Skripte"; font-size: 12px; color: Theme.muted; } } }
+                    Rectangle { height: 64px; horizontal-stretch: 1; border-radius: 12px; background: root.mods-invalid > 0 ? Theme.red-soft : Theme.panel; border-width: 1px; border-color: Theme.border; VerticalLayout { alignment: center; padding-left: 14px; Text { text: root.mods-invalid; font-size: 22px; font-weight: 800; color: root.mods-invalid > 0 ? Theme.red : Theme.ink; } Text { text: "Auffällig"; font-size: 12px; color: Theme.muted; } } }
+                    Rectangle { height: 64px; horizontal-stretch: 1; border-radius: 12px; background: root.mods-duplicates > 0 ? Theme.amber-soft : Theme.panel; border-width: 1px; border-color: Theme.border; VerticalLayout { alignment: center; padding-left: 14px; Text { text: root.mods-duplicates; font-size: 22px; font-weight: 800; color: root.mods-duplicates > 0 ? Theme.amber : Theme.ink; } Text { text: "Duplikate"; font-size: 12px; color: Theme.muted; } } }
+                    Rectangle { height: 64px; horizontal-stretch: 1; border-radius: 12px; background: root.mods-conflicts > 0 ? Theme.amber-soft : Theme.panel; border-width: 1px; border-color: Theme.border; VerticalLayout { alignment: center; padding-left: 14px; Text { text: root.mods-conflicts; font-size: 22px; font-weight: 800; color: root.mods-conflicts > 0 ? Theme.amber : Theme.ink; } Text { text: "Namenskonflikt"; font-size: 12px; color: Theme.muted; } } }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    TextInput {
+                        placeholder: "Mods durchsuchen (Name, Ordner) …";
+                        text: root.mods-filter-text;
+                        horizontal-stretch: 1;
+                        edited(t) => { root.mods-filter-edited(t); }
+                    }
+                    AppButton { label: "Filter löschen"; compact: true; quiet: true; clicked => { root.mods-clear-filter(); } }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 16px;
+                    background: Theme.panel;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    clip: true;
+                    if root.mod-items.length == 0 : Rectangle {
+                        VerticalLayout {
+                            alignment: center;
+                            padding: 30px;
+                            spacing: 8px;
+                            Text { text: root.mods-loading ? "Bitte warten …" : "Keine Mods gefunden."; font-size: 20px; font-weight: 700; color: Theme.ink; horizontal-alignment: center; }
+                            Text { text: "Lege .package- oder .ts4script-Dateien in den Mods-Ordner oder wähle oben einen anderen Ordner in den Einstellungen."; font-size: 15px; color: Theme.muted; horizontal-alignment: center; wrap: word-wrap; }
+                        }
+                    }
+                    ScrollView {
+                        viewport-width: parent.width;
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 10px;
+                            for item in root.mod-items : Rectangle {
+                                border-radius: 12px;
+                                background: !item.valid ? Theme.red-soft : (!item.enabled ? Theme.amber-soft : Theme.bg);
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                height: 96px;
+                                HorizontalLayout {
+                                    padding: 12px;
+                                    spacing: 12px;
+                                    Rectangle {
+                                        width: 52px;
+                                        height: 52px;
+                                        border-radius: 12px;
+                                        background: item.enabled ? Theme.green : Theme.sand;
+                                        Text { text: item.kind; font-size: 12px; font-weight: 700; color: item.enabled ? #ffffff : Theme.muted; horizontal-alignment: center; vertical-alignment: center; width: 100%; height: 100%; }
+                                    }
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        horizontal-stretch: 1;
+                                        Text { text: item.title; font-size: 17px; font-weight: 700; color: Theme.ink; overflow: elide; }
+                                        Text { text: item.folder + " · " + item.size + " · " + item.meta; font-size: 13px; color: Theme.muted; overflow: elide; }
+                                        Text { text: item.issues == "" ? item.state : item.state + " · " + item.issues; font-size: 13px; color: !item.valid ? Theme.red : (item.issues == "" ? Theme.muted : Theme.amber); wrap: word-wrap; max-height: 34px; overflow: elide; }
+                                    }
+                                    AppButton { label: item.toggle-label; compact: true; clicked => { root.mods-toggle(item.key); } }
+                                    AppButton { label: "🗑 Löschen"; compact: true; quiet: true; clicked => { root.mods-delete(item.key); } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------- Seite 5: Fehlerprotokolle ----------
+        if root.page == 5 : Rectangle {
+            vertical-stretch: 1;
+            background: Theme.bg;
+            VerticalLayout {
+                padding: 22px;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        spacing: 2px;
+                        Text { text: "Fehlerprotokolle"; font-size: 26px; font-weight: 800; color: Theme.ink; }
+                        Text { text: root.logs-dir-text; font-size: 13px; color: Theme.muted; overflow: elide; }
+                    }
+                    Rectangle { horizontal-stretch: 1; background: Colors.transparent; }
+                    AppButton { label: "📂 Ordner öffnen"; compact: true; clicked => { root.logs-open-folder(); } }
+                    AppButton { label: "🔎 Neu prüfen"; compact: true; primary: true; enabled: !root.logs-loading; clicked => { root.logs-refresh(); } }
+                }
+
+                Text {
+                    text: root.logs-loading ? "Fehlerprotokolle werden gelesen und mit deinen Mods abgeglichen …" : root.logs-status;
+                    font-size: 15px;
+                    font-weight: 600;
+                    color: root.logs-loading ? Theme.muted : (root.logs-suspect-count > 0 ? Theme.red : Theme.green);
+                    wrap: word-wrap;
+                }
+
+                Text {
+                    text: "Das Programm liest nur lokale Protokolle (lastException, lastCrash, GameLogs) und rät, welche installierten Mods oder fehlenden Dateien als Ursache in Frage kommen. Es verändert nichts und lädt nichts hoch.";
+                    font-size: 13px;
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 16px;
+                    background: Theme.panel;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    clip: true;
+                    if root.log-items.length == 0 : Rectangle {
+                        VerticalLayout {
+                            alignment: center;
+                            padding: 30px;
+                            spacing: 8px;
+                            Text { text: root.logs-loading ? "Bitte warten …" : "Keine Fehlerprotokolle gefunden."; font-size: 20px; font-weight: 700; color: Theme.ink; horizontal-alignment: center; }
+                            Text { text: "Das ist gut! Sobald Sims 4 einen Fehler meldet, erscheint er hier – zusammen mit einem Hinweis, welche Mods beteiligt sein könnten."; font-size: 15px; color: Theme.muted; horizontal-alignment: center; wrap: word-wrap; }
+                        }
+                    }
+                    ScrollView {
+                        viewport-width: parent.width;
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 10px;
+                            for item in root.log-items : Rectangle {
+                                border-radius: 12px;
+                                background: item.suspected != "" || item.missing != "" ? Theme.red-soft : Theme.bg;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                height: 128px;
+                                HorizontalLayout {
+                                    padding: 12px;
+                                    spacing: 12px;
+                                    Rectangle {
+                                        width: 78px;
+                                        height: 40px;
+                                        border-radius: 10px;
+                                        background: Theme.red;
+                                        Text { text: item.kind; font-size: 13px; font-weight: 700; color: #ffffff; horizontal-alignment: center; vertical-alignment: center; width: 100%; height: 100%; }
+                                    }
+                                    VerticalLayout {
+                                        spacing: 3px;
+                                        horizontal-stretch: 1;
+                                        Text { text: item.title + "  ·  " + item.when; font-size: 16px; font-weight: 700; color: Theme.ink; overflow: elide; }
+                                        Text { text: item.summary; font-size: 13px; color: Theme.ink; wrap: word-wrap; max-height: 38px; overflow: elide; }
+                                        Text { text: item.suspected != "" ? "Verdächtige Mods: " + item.suspected : (item.missing != "" ? "Fehlende Dateien: " + item.missing : "Kein Bezug zu deinen Mods erkennbar."); font-size: 13px; font-weight: 600; color: item.suspected != "" || item.missing != "" ? Theme.red : Theme.muted; overflow: elide; }
+                                    }
+                                    AppButton { label: "Details"; compact: true; clicked => { root.logs-open(item.key); } }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1599,6 +1882,65 @@ export component App inherits Window {
                     Rectangle { horizontal-stretch: 1; background: Colors.transparent; }
                     AppButton { label: "Nur Inhalt laden"; compact: true; clicked => { root.dependency-content-only(); } }
                     AppButton { label: "Packs mitinstallieren"; primary: true; compact: true; enabled: root.dependency-can-install; clicked => { root.dependency-install-all(); } }
+                }
+            }
+        }
+    }
+
+    // ---------- Overlay: Mod löschen bestätigen ----------
+    if root.show-mod-delete : Rectangle {
+        x: 0px; y: 0px; width: root.width; height: root.height; background: #00000099; z: 30;
+        TouchArea { x: 0px; y: 0px; width: 100%; height: 100%; clicked => { root.mods-cancel-delete(); } }
+        Rectangle {
+            x: (parent.width - 600px) / 2; y: (parent.height - 340px) / 2;
+            width: 600px; height: 340px; border-radius: 20px; background: Theme.panel;
+            VerticalLayout {
+                padding: 24px; spacing: 12px;
+                Text { text: "Mod wirklich löschen?" ; font-size: 24px; font-weight: 800; color: Theme.ink; }
+                Text { text: root.mod-delete-label; font-size: 17px; font-weight: 600; color: Theme.ink; wrap: word-wrap; max-height: 70px; overflow: elide; }
+                Text {
+                    text: root.settings-delete-to-trash ? "Die Datei landet im Papierkorb und kann wiederhergestellt werden." : "Die Datei wird endgültig gelöscht und kann nicht wiederhergestellt werden.";
+                    font-size: 15px; color: Theme.muted; wrap: word-wrap;
+                }
+                Rectangle { vertical-stretch: 1; background: Colors.transparent; }
+                HorizontalLayout {
+                    spacing: 12px; height: 52px;
+                    AppButton { label: "Abbrechen"; primary: true; clicked => { root.mods-cancel-delete(); } }
+                    Rectangle { horizontal-stretch: 1; background: Colors.transparent; }
+                    AppButton { label: "Löschen"; danger: true; clicked => { root.mods-confirm-delete(); } }
+                }
+            }
+        }
+    }
+
+    // ---------- Overlay: Log-Details ----------
+    if root.show-log-detail : Rectangle {
+        x: 0px; y: 0px; width: root.width; height: root.height; background: #00000088; z: 26;
+        TouchArea { x: 0px; y: 0px; width: 100%; height: 100%; clicked => { root.logs-close-detail(); } }
+        Rectangle {
+            x: (parent.width - 780px) / 2; y: (parent.height - 600px) / 2;
+            width: 780px; height: 600px; border-radius: 18px; background: Theme.panel;
+            VerticalLayout {
+                padding: 22px; spacing: 10px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text { text: root.log-detail-title; font-size: 22px; font-weight: 800; color: Theme.ink; horizontal-stretch: 1; overflow: elide; }
+                    AppButton { label: "Schließen"; compact: true; clicked => { root.logs-close-detail(); } }
+                }
+                Text { text: root.log-detail-summary; font-size: 15px; color: Theme.ink; wrap: word-wrap; }
+                Text { text: root.log-detail-suspected; font-size: 15px; font-weight: 700; color: root.log-detail-suspected == "" ? Theme.muted : Theme.red; wrap: word-wrap; }
+                Text { text: root.log-detail-missing; font-size: 15px; font-weight: 700; color: root.log-detail-missing == "" ? Theme.muted : Theme.amber; wrap: word-wrap; }
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 12px;
+                    background: Theme.bg;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    clip: true;
+                    ScrollView {
+                        viewport-width: parent.width;
+                        Text { text: root.log-detail-details; font-size: 13px; color: Theme.ink; wrap: word-wrap; padding: 12px; }
+                    }
                 }
             }
         }

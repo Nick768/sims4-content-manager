@@ -90,6 +90,28 @@ fn is_writable_dir(p: &Path) -> bool {
     }
 }
 
+/// Determine the Mods folder: settings override > `SIMS4_MODS_DIR` >
+/// `<docs folder>/Mods` (derived from the Tray folder or Windows profile).
+pub fn detect_mods_dir(settings: &AppSettings, tray: Option<&Path>) -> Option<PathBuf> {
+    if let Some(p) = &settings.mods_dir {
+        return Some(p.clone());
+    }
+    if let Some(p) = std::env::var_os("SIMS4_MODS_DIR") {
+        return Some(PathBuf::from(p));
+    }
+    if let Some(t) = tray {
+        if let Some(parent) = t.parent() {
+            return Some(parent.join("Mods"));
+        }
+    }
+    detect_tray_dir(settings).and_then(|t| t.parent().map(|p| p.join("Mods")))
+}
+
+/// Determine the game docs folder (`.../The Sims 4`) from the Tray path.
+pub fn docs_dir_from_tray(tray: Option<&Path>) -> Option<PathBuf> {
+    tray.and_then(|t| t.parent().map(|p| p.to_path_buf()))
+}
+
 /// Determine the Tray folder: settings override > `SIMS4_TRAY_DIR` > game docs.
 pub fn detect_tray_dir(settings: &AppSettings) -> Option<PathBuf> {
     if let Some(p) = &settings.tray_dir {
