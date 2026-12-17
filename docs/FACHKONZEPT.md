@@ -626,6 +626,9 @@ Windows 10 19044, User `Nico`, kein Spiel installiert).
 | Pack-Downloader | Experimentell per Manifest (`data/packs/<CODE>.json`, URL-Template oder `--manifest`), SHA-256-Prüfung, Backup vor Installation, Ziel `EPxx`/`GPxx`/`SPxx` im Spielverzeichnis. |
 | Update-Check | GitHub Releases API; 404 (kein Release) gilt als „aktuell“ statt als Fehler. |
 | Rechtliches | MIT-Lizenz (`LICENSE`), Disclaimer in `README.md` (inoffiziell, keine Verbindung zu EA/Maxis). |
+| Thumbnail-Updates | Bilder werden **inkrementell** nur in der betroffenen Karte bzw. dem betroffenen Store-Eintrag aktualisiert (`update_card_image` / `update_store_image`, Slint `set_row_data`). Ein kompletter Modell-Neuaufbau pro Bild (vorher) ließ die Software-Renderer-UI pro Bild ~2,3 s einfrieren; seitdem erscheinen fertige Bilder sofort einzeln und die UI bleibt bedienbar. 4 parallele Bild-Worker mit `try_recv`-Queue statt blockierendem `recv` unter Mutex. |
+| Sortierung | UI-Index 0/1/2 → `date:desc` (Neueste), `favorites:desc` (Beliebteste), `downloads:desc` (Meistgeladen); jeder Chip-Wechsel startet eine neue Suche und setzt `sort-index` für die aktive Markierung. |
+| WebP/Store | `image`-Feature `webp` aktiviert; Slint lädt WebP-Vorschaubilder, zusätzlich JPEG-Konvertierungs-Fallback für alte Caches. Literale `\n`/`\r` in Store-Titeln werden bereinigt. |
 
 **Verifikation (Windows-VM `192.168.122.10`, kein Spiel installiert):**
 - `--selftest --json`: `overall=ok`, 6/6 Canary-Checks grün (Suche 5 Treffer, Filter 100 Packs, Detail 8 Bilder/18 Packs, Tray-Metadaten, Payload 216.804 B, Thumbnail JPEG 37.936 B).
@@ -633,7 +636,8 @@ Windows 10 19044, User `Nico`, kein Spiel installiert).
 - Weitere UI-Flows: Backup „Alles als ZIP sichern“ → 438.234-Byte-ZIP und Erfolgsmeldung; „Kaputte prüfen“ → „1 Inhalte geprüft, 0 mit Auffälligkeiten“.
 - CLI auf der VM: Download (9 Dateien), Backup, Löschen → Papierkorb, ZIP-Import, `validate` (`ok: true`), `duplicates` (verwaisten Eintrag erkannt), `history`, `doctor` (Spiel nicht gefunden → Galerie-Modus).
 - Offline-Tests: `cargo test -p sims4cm-core -p sims4cm-gallery -p sims4cm-tray -p sims4cm-store -p sims4cm-cli` → 24 Tests grün.
-- Größe: UI-EXE 12.077.568 B, CLI 3.956.736 B, Release-ZIP (beide EXEs + README + LICENSE, Deflate) 8.436.333 B ≤ 15 MB (`dist/Sims4ContentManager-0.1.0-windows.zip`).
+- Nachtest 2026-12-17 (Bugfix-Runde): Suche „Weihnachten“ → 24 Ideen mit Thumbnails; Sortier-Chip „Beliebteste“ liefert neue Reihenfolge (Top-Treffer „Schöne Weihnachten“ mit 12069 Likes) und wird aktiv markiert; Store lädt 50 Produkte inklusive WebP-Vorschaubildern; keine „Keine Rückmeldung“-Hänger mehr, 4 Bild-Worker; leerer Galerie-Bildcache füllt sich innerhalb von 2 s (24 Bilder).
+- Größe: UI-EXE 12.182.016 B, CLI 4.088.832 B, Release-ZIP (beide EXEs + README + LICENSE, Deflate) 8.550.318 B ≤ 15 MB (`dist/Sims4ContentManager-0.1.0-windows.zip`).
 
 ---
 

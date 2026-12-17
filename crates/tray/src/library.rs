@@ -126,9 +126,14 @@ pub fn is_game_running() -> bool {
         }
         false
     } else {
-        if let Ok(out) = std::process::Command::new("ps").args(["-e", "-o", "comm="]).output() {
+        if let Ok(out) = std::process::Command::new("ps")
+            .args(["-e", "-o", "comm="])
+            .output()
+        {
             let s = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
-            return s.lines().any(|l| l.contains("ts4_x64") || l.trim() == "ts4");
+            return s
+                .lines()
+                .any(|l| l.contains("ts4_x64") || l.trim() == "ts4");
         }
         false
     }
@@ -288,14 +293,26 @@ impl Library {
                 let nr = norm_remote(r);
                 for (mremote, (install_id, info, name, creator)) in &managed {
                     if *mremote == nr {
-                        found = Some((install_id.clone(), info.clone(), name.clone(), creator.clone()));
+                        found = Some((
+                            install_id.clone(),
+                            info.clone(),
+                            name.clone(),
+                            creator.clone(),
+                        ));
                         break;
                     }
                 }
             }
             if found.is_none() {
-                if let Some((install_id, info, name, creator)) = managed.get(&format!("key:{}", s.key)) {
-                    found = Some((install_id.clone(), info.clone(), name.clone(), creator.clone()));
+                if let Some((install_id, info, name, creator)) =
+                    managed.get(&format!("key:{}", s.key))
+                {
+                    found = Some((
+                        install_id.clone(),
+                        info.clone(),
+                        name.clone(),
+                        creator.clone(),
+                    ));
                 }
             }
             if let Some((install_id, info, name, creator)) = found {
@@ -309,7 +326,9 @@ impl Library {
         Ok(out)
     }
 
-    fn managed_map(&self) -> Result<BTreeMap<String, (String, ManagedInfo, String, String)>, AppError> {
+    fn managed_map(
+        &self,
+    ) -> Result<BTreeMap<String, (String, ManagedInfo, String, String)>, AppError> {
         let mut map = BTreeMap::new();
         let mut stmt = self
             .conn
@@ -343,7 +362,12 @@ impl Library {
                         installed_at,
                         payload_sha256,
                         required_packs: required_packs
-                            .map(|s| s.split(',').filter(|x| !x.is_empty()).map(str::to_string).collect())
+                            .map(|s| {
+                                s.split(',')
+                                    .filter(|x| !x.is_empty())
+                                    .map(str::to_string)
+                                    .collect()
+                            })
                             .unwrap_or_default(),
                         notes,
                     },
@@ -354,7 +378,15 @@ impl Library {
             let (install_id, tray_key, remote_id, name, creator, mut info) = r.map_err(db_err)?;
             info.install_id = install_id.clone();
             if let Some(k) = tray_key {
-                map.insert(format!("key:{k}"), (install_id.clone(), info.clone(), name.clone(), creator.clone()));
+                map.insert(
+                    format!("key:{k}"),
+                    (
+                        install_id.clone(),
+                        info.clone(),
+                        name.clone(),
+                        creator.clone(),
+                    ),
+                );
             }
             if let Some(rid) = remote_id {
                 map.insert(norm_remote(&rid), (install_id, info, name, creator));
@@ -387,7 +419,13 @@ impl Library {
         Ok(out)
     }
 
-    pub fn log_history(&self, action: &str, name: &str, remote_id: Option<&str>, detail: Option<&str>) {
+    pub fn log_history(
+        &self,
+        action: &str,
+        name: &str,
+        remote_id: Option<&str>,
+        detail: Option<&str>,
+    ) {
         let _ = self.conn.execute(
             "INSERT INTO history(ts, action, item_name, remote_id, detail) VALUES (?1,?2,?3,?4,?5)",
             params![now(), action, name, remote_id, detail],
@@ -412,7 +450,9 @@ impl Library {
                 (Some(a), Some(b)) => norm_remote(a) == norm_remote(b),
                 _ => false,
             };
-            same_remote || e.name.eq_ignore_ascii_case(&item.title) && e.creator.eq_ignore_ascii_case(&item.author)
+            same_remote
+                || e.name.eq_ignore_ascii_case(&item.title)
+                    && e.creator.eq_ignore_ascii_case(&item.author)
         }) {
             if !replace {
                 return Ok(None);
@@ -473,10 +513,12 @@ impl Library {
                 if dst.exists() {
                     let _ = std::fs::remove_file(&dst);
                 }
-                std::fs::rename(&src, &dst).or_else(|_| {
-                    std::fs::copy(&src, &dst)?;
-                    std::fs::remove_file(&src)
-                }).map_err(fs_err)?;
+                std::fs::rename(&src, &dst)
+                    .or_else(|_| {
+                        std::fs::copy(&src, &dst)?;
+                        std::fs::remove_file(&src)
+                    })
+                    .map_err(fs_err)?;
             }
             Ok(())
         })();
@@ -512,7 +554,8 @@ impl Library {
         )
         .map_err(db_err)?;
         for f in &item.files {
-            let (group, _, _, ext) = parse_file_name(&f.name).unwrap_or((0, 0, String::new(), String::new()));
+            let (group, _, _, ext) =
+                parse_file_name(&f.name).unwrap_or((0, 0, String::new(), String::new()));
             tx.execute(
                 "INSERT OR REPLACE INTO item_files(install_id, file_name, group_id, extension, size, sha256) VALUES (?1,?2,?3,?4,?5,?6)",
                 params![install_id, f.name, group, ext, f.data.len() as i64, sha256_hex(&f.data)],
@@ -531,13 +574,25 @@ impl Library {
         Ok(entries
             .iter()
             .find(|e| e.key == tray_key)
-            .or_else(|| entries.iter().find(|e| e.name == item.title && e.creator == item.author))
-            .or_else(|| entries.iter().find(|e| e.remote_id.as_deref().map(norm_remote) == want))
+            .or_else(|| {
+                entries
+                    .iter()
+                    .find(|e| e.name == item.title && e.creator == item.author)
+            })
+            .or_else(|| {
+                entries
+                    .iter()
+                    .find(|e| e.remote_id.as_deref().map(norm_remote) == want)
+            })
             .cloned())
     }
 
     /// Löscht einzelne Inhalte (anhand des Tray-Keys) in den Papierkorb oder endgültig.
-    pub fn delete_keys(&mut self, keys: &[String], to_trash: bool) -> Result<DeleteResult, AppError> {
+    pub fn delete_keys(
+        &mut self,
+        keys: &[String],
+        to_trash: bool,
+    ) -> Result<DeleteResult, AppError> {
         if is_game_running() {
             return Err(game_running_error());
         }
@@ -571,7 +626,12 @@ impl Library {
                     params![f.name],
                 );
             }
-            self.log_history("delete", &e.name, e.remote_id.as_deref(), Some(if to_trash { "Papierkorb" } else { "endgültig" }));
+            self.log_history(
+                "delete",
+                &e.name,
+                e.remote_id.as_deref(),
+                Some(if to_trash { "Papierkorb" } else { "endgültig" }),
+            );
         }
         Ok(DeleteResult {
             deleted_keys,
@@ -667,7 +727,8 @@ impl Library {
         }
         let file = std::fs::File::create(out_path).map_err(fs_err)?;
         let mut zip = zip::ZipWriter::new(file);
-        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
         let mut count = 0usize;
         let mut manifest_items = Vec::new();
         for e in &selected {
@@ -675,10 +736,22 @@ impl Library {
             for f in &e.files {
                 let p = self.tray_dir.join(&f.name);
                 if let Ok(data) = std::fs::read(&p) {
-                    zip.start_file(&f.name, opts)
-                        .map_err(|err| AppError::new(ErrorCode::FsTray, "Backup fehlgeschlagen", "Versuche es nochmal.", format!("ZIP: {err}")))?;
-                    zip.write_all(&data)
-                        .map_err(|err| AppError::new(ErrorCode::FsTray, "Backup fehlgeschlagen", "Versuche es nochmal.", format!("ZIP: {err}")))?;
+                    zip.start_file(&f.name, opts).map_err(|err| {
+                        AppError::new(
+                            ErrorCode::FsTray,
+                            "Backup fehlgeschlagen",
+                            "Versuche es nochmal.",
+                            format!("ZIP: {err}"),
+                        )
+                    })?;
+                    zip.write_all(&data).map_err(|err| {
+                        AppError::new(
+                            ErrorCode::FsTray,
+                            "Backup fehlgeschlagen",
+                            "Versuche es nochmal.",
+                            format!("ZIP: {err}"),
+                        )
+                    })?;
                     file_names.push(f.name.clone());
                     count += 1;
                 }
@@ -692,13 +765,37 @@ impl Library {
             "format": "sims4cm-backup", "version": 1, "createdAt": now(),
             "items": manifest_items
         });
-        zip.start_file("manifest.json", opts)
-            .map_err(|err| AppError::new(ErrorCode::FsTray, "Backup fehlgeschlagen", "Versuche es nochmal.", format!("ZIP: {err}")))?;
+        zip.start_file("manifest.json", opts).map_err(|err| {
+            AppError::new(
+                ErrorCode::FsTray,
+                "Backup fehlgeschlagen",
+                "Versuche es nochmal.",
+                format!("ZIP: {err}"),
+            )
+        })?;
         zip.write_all(serde_json::to_string_pretty(&manifest).unwrap().as_bytes())
-            .map_err(|err| AppError::new(ErrorCode::FsTray, "Backup fehlgeschlagen", "Versuche es nochmal.", format!("ZIP: {err}")))?;
-        zip.finish()
-            .map_err(|err| AppError::new(ErrorCode::FsTray, "Backup fehlgeschlagen", "Versuche es nochmal.", format!("ZIP: {err}")))?;
-        self.log_history("backup", &format!("{} Inhalte", selected.len()), None, Some(&out_path.display().to_string()));
+            .map_err(|err| {
+                AppError::new(
+                    ErrorCode::FsTray,
+                    "Backup fehlgeschlagen",
+                    "Versuche es nochmal.",
+                    format!("ZIP: {err}"),
+                )
+            })?;
+        zip.finish().map_err(|err| {
+            AppError::new(
+                ErrorCode::FsTray,
+                "Backup fehlgeschlagen",
+                "Versuche es nochmal.",
+                format!("ZIP: {err}"),
+            )
+        })?;
+        self.log_history(
+            "backup",
+            &format!("{} Inhalte", selected.len()),
+            None,
+            Some(&out_path.display().to_string()),
+        );
         Ok(count)
     }
 
@@ -717,7 +814,9 @@ impl Library {
             )
         })?;
         std::fs::create_dir_all(&self.tray_dir).map_err(fs_err)?;
-        let tmp = self.tray_dir.join(format!(".sims4cm-import-{}", std::process::id()));
+        let tmp = self
+            .tray_dir
+            .join(format!(".sims4cm-import-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).map_err(fs_err)?;
         let mut imported = 0usize;
@@ -726,7 +825,12 @@ impl Library {
             let mut entry = match zip.by_index(i) {
                 Ok(e) => e,
                 Err(e) => {
-                    result = Err(AppError::new(ErrorCode::FsTray, "ZIP-Eintrag unlesbar", "Versuche es mit einer anderen ZIP-Datei.", format!("{e}")));
+                    result = Err(AppError::new(
+                        ErrorCode::FsTray,
+                        "ZIP-Eintrag unlesbar",
+                        "Versuche es mit einer anderen ZIP-Datei.",
+                        format!("{e}"),
+                    ));
                     break;
                 }
             };
@@ -735,7 +839,11 @@ impl Library {
                 continue;
             }
             // Nur den Dateinamen verwenden (Path-Traversal verhindern).
-            let name = raw_name.rsplit(['/', '\\']).next().unwrap_or("").to_string();
+            let name = raw_name
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or("")
+                .to_string();
             if name.is_empty() || name == ".." || name.contains("..") {
                 continue;
             }
@@ -794,7 +902,12 @@ impl Library {
             }
         }
         let _ = std::fs::remove_dir_all(&tmp);
-        self.log_history("import", &format!("{} Dateien", moved), None, Some(&zip_path.display().to_string()));
+        self.log_history(
+            "import",
+            &format!("{} Dateien", moved),
+            None,
+            Some(&zip_path.display().to_string()),
+        );
         let _ = imported;
         Ok(moved)
     }
@@ -830,7 +943,12 @@ impl Library {
                 moved += 1;
             }
         }
-        self.log_history("import", &format!("{} Dateien", moved), None, Some(&folder.display().to_string()));
+        self.log_history(
+            "import",
+            &format!("{} Dateien", moved),
+            None,
+            Some(&folder.display().to_string()),
+        );
         Ok(moved)
     }
 
@@ -841,7 +959,13 @@ impl Library {
         let dir = cache.join("thumbs");
         std::fs::create_dir_all(&dir).ok()?;
         let hash = sha256_hex(url.as_bytes());
-        let ext = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) { "png" } else if bytes.starts_with(&[0xFF, 0xD8]) { "jpg" } else { "img" };
+        let ext = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+            "png"
+        } else if bytes.starts_with(&[0xFF, 0xD8]) {
+            "jpg"
+        } else {
+            "img"
+        };
         let path = dir.join(format!("{hash}.{ext}"));
         if !path.exists() {
             std::fs::write(&path, bytes).ok()?;
@@ -856,7 +980,11 @@ impl Library {
     pub fn cached_thumbnail(&self, url: &str) -> Option<PathBuf> {
         let p: Option<String> = self
             .conn
-            .query_row("SELECT path FROM thumbnails_cache WHERE url = ?1", params![url], |r| r.get(0))
+            .query_row(
+                "SELECT path FROM thumbnails_cache WHERE url = ?1",
+                params![url],
+                |r| r.get(0),
+            )
             .optional()
             .ok()
             .flatten();
@@ -879,7 +1007,11 @@ impl Library {
     }
 }
 
-fn entry_from_scanned(s: ScannedItem, install_id: Option<String>, info: Option<ManagedInfo>) -> ContentEntry {
+fn entry_from_scanned(
+    s: ScannedItem,
+    install_id: Option<String>,
+    info: Option<ManagedInfo>,
+) -> ContentEntry {
     let label = label_for(&s.item_type);
     let files = s
         .files
@@ -907,7 +1039,11 @@ fn entry_from_scanned(s: ScannedItem, install_id: Option<String>, info: Option<M
         thumbnail_file: s.thumbnail_file,
         has_trayitem: s.has_trayitem,
         orphan: s.orphan,
-        origin: if install_id.is_some() { "app".into() } else { "foreign".into() },
+        origin: if install_id.is_some() {
+            "app".into()
+        } else {
+            "foreign".into()
+        },
         managed: info,
     }
 }
@@ -986,7 +1122,8 @@ mod tests {
             "metadata": {"bpMetadata": {"sizeX": 20, "sizeZ": 15, "numThumbnails": 1}}
         });
         let prepared = sims4cm_gallery::tray::prepare_tray(schema, &legacy).unwrap();
-        let tray_name = sims4cm_gallery::tray::generate_name(prepared.item_type, prepared.id, "trayitem");
+        let tray_name =
+            sims4cm_gallery::tray::generate_name(prepared.item_type, prepared.id, "trayitem");
         let payload_name = sims4cm_gallery::tray::generate_name(0, prepared.id, "blueprint");
         let mut payload = Vec::new();
         payload.extend_from_slice(&1u32.to_le_bytes());
@@ -998,8 +1135,14 @@ mod tests {
             author: prepared.author.clone(),
             item_type: prepared.item_type,
             files: vec![
-                DownloadedFile { name: tray_name.clone(), data: prepared.tray_bytes.clone() },
-                DownloadedFile { name: payload_name.clone(), data: payload },
+                DownloadedFile {
+                    name: tray_name.clone(),
+                    data: prepared.tray_bytes.clone(),
+                },
+                DownloadedFile {
+                    name: payload_name.clone(),
+                    data: payload,
+                },
             ],
             missing_images: 0,
         };
@@ -1012,7 +1155,10 @@ mod tests {
             required_packs: vec!["EP01".into()],
             description: Some("desc".into()),
         };
-        let installed = lib.install_downloaded(&item, &meta, false).unwrap().unwrap();
+        let installed = lib
+            .install_downloaded(&item, &meta, false)
+            .unwrap()
+            .unwrap();
         assert_eq!(installed.origin, "app");
         assert_eq!(installed.required_packs().len(), 1);
         let n = lib.backup_zip(None, &out).unwrap();

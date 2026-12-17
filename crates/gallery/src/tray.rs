@@ -15,7 +15,8 @@ pub fn uuid2guid(slug: &str) -> Result<String, String> {
         return Ok(s.to_ascii_uppercase());
     }
     let b64 = s.replace('-', "+").replace('_', "/");
-    let bytes = protobuf::b64_decode(&b64).ok_or_else(|| format!("Slug ist kein gültiges Base64: {s}"))?;
+    let bytes =
+        protobuf::b64_decode(&b64).ok_or_else(|| format!("Slug ist kein gültiges Base64: {s}"))?;
     if bytes.len() != 16 {
         return Err(format!("Slug dekodiert zu {} Bytes statt 16", bytes.len()));
     }

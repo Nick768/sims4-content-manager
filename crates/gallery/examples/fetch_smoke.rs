@@ -19,7 +19,8 @@ fn main() {
                 for f in &item.files {
                     println!("  {} {} bytes", f.name, f.data.len());
                 }
-                let dir = std::path::PathBuf::from("/tmp/dl_test").join(&item.slug.replace(|c: char| !c.is_ascii_alphanumeric(), "_"));
+                let dir = std::path::PathBuf::from("/tmp/dl_test")
+                    .join(&item.slug.replace(|c: char| !c.is_ascii_alphanumeric(), "_"));
                 std::fs::create_dir_all(&dir).unwrap();
                 for f in &item.files {
                     std::fs::write(dir.join(&f.name), &f.data).unwrap();

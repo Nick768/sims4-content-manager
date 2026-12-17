@@ -47,7 +47,10 @@ pub fn pack_kind(pack_type: &str) -> &'static str {
 }
 
 /// Lädt den Pack-Katalog über die Galerie-Filterliste (Codes + Namen).
-pub fn fetch_pack_catalog(http: &HttpClient, locale: &str) -> Result<Vec<GalleryPackInfo>, AppError> {
+pub fn fetch_pack_catalog(
+    http: &HttpClient,
+    locale: &str,
+) -> Result<Vec<GalleryPackInfo>, AppError> {
     let client = GalleryClient::new(http);
     Ok(client.filters(locale)?.packs)
 }
@@ -318,7 +321,8 @@ pub fn install_pack_from_manifest(
     manifest_override: Option<&Path>,
 ) -> Result<PackInstallReport, AppError> {
     let code_upper = code.trim().to_ascii_uppercase();
-    let (manifest, manifest_src) = load_pack_manifest(http, data_dir, &code_upper, manifest_override)?;
+    let (manifest, manifest_src) =
+        load_pack_manifest(http, data_dir, &code_upper, manifest_override)?;
     if !manifest.code.eq_ignore_ascii_case(&code_upper) {
         return Err(AppError::new(
             ErrorCode::Pack,
@@ -331,11 +335,7 @@ pub fn install_pack_from_manifest(
     let backup_zip = if dest.exists() {
         let backup_dir = data_dir.join("backups");
         let _ = fs::create_dir_all(&backup_dir);
-        let zip_path = backup_dir.join(format!(
-            "pack-{}-{}.zip",
-            code_upper,
-            now_secs()
-        ));
+        let zip_path = backup_dir.join(format!("pack-{}-{}.zip", code_upper, now_secs()));
         zip_dir(&dest, &zip_path).map_err(|e| {
             AppError::new(
                 ErrorCode::FsTray,
@@ -397,7 +397,10 @@ pub fn install_pack_from_manifest(
         } else {
             PathBuf::from(f.path.trim_start_matches('/'))
         };
-        if rel.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        if rel
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
             return Err(AppError::new(
                 ErrorCode::Pack,
                 "Das Pack-Manifest enthält einen ungültigen Pfad",

@@ -10,7 +10,7 @@ use sims4cm_gallery::models::{GalleryFilters, GallerySummary};
 use sims4cm_gallery::tray::uuid2guid;
 use sims4cm_store::open_url;
 use sims4cm_tray::{ContentEntry, DuplicateGroup, HistoryEntry, ValidationReport};
-use slint::{ModelRc, SharedString, Timer, TimerMode, VecModel};
+use slint::{Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -195,7 +195,7 @@ fn image_src(path: &str) -> String {
 }
 
 fn slint_image(src: &str) -> slint::Image {
-    if src.is_empty() {
+    if src.is_empty() || src.starts_with("http://") || src.starts_with("https://") {
         return slint::Image::default();
     }
     let p = src.strip_prefix("file://").unwrap_or(src);
@@ -248,9 +248,48 @@ fn refresh_cards(ui: &App, st: &State) {
     let rows = card_rows(&st.cards, st.type_index);
     ui.set_cards_rows(ModelRc::new(VecModel::from(rows)));
     ui.set_gallery_selected_count(
-        st.cards.iter().filter(|c| c.selected && !c.slug.is_empty()).count() as i32,
+        st.cards
+            .iter()
+            .filter(|c| c.selected && !c.slug.is_empty())
+            .count() as i32,
     );
     ui.set_has_more(st.has_next);
+}
+
+/// Aktualisiert nur die Karte mit dem passenden Thumbnail-Schlüssel im bestehenden
+/// Modell. Ein kompletter Modell-Neuaufbau pro Bild ließ die UI bei 24 Bildern
+/// mehrere Sekunden pro Bild einfrieren.
+fn update_card_image(ui: &App, key: &str, img: &slint::Image) {
+    let model = ui.get_cards_rows();
+    for r in 0..model.row_count() {
+        let Some(row) = model.row_data(r) else {
+            continue;
+        };
+        for c in 0..row.items.row_count() {
+            let Some(mut card) = row.items.row_data(c) else {
+                continue;
+            };
+            if !card.slug.is_empty() && card.thumb_key == key {
+                card.thumb = img.clone();
+                row.items.set_row_data(c, card);
+            }
+        }
+    }
+}
+
+/// Aktualisiert genau ein Store-Produkt im bestehenden Modell (statt aller
+/// Produkte), sobald sein Bild fertig geladen ist.
+fn update_store_image(ui: &App, url: &str, img: &slint::Image) {
+    let model = ui.get_store_items();
+    for i in 0..model.row_count() {
+        let Some(mut item) = model.row_data(i) else {
+            continue;
+        };
+        if item.url == url {
+            item.image = img.clone();
+            model.set_row_data(i, item);
+        }
+    }
 }
 
 fn content_item(ui: &App, st: &State, e: &ContentEntry) -> ContentItem {
@@ -260,7 +299,10 @@ fn content_item(ui: &App, st: &State, e: &ContentEntry) -> ContentItem {
         .map(|t| {
             let lib = sims4cm_tray::Library::open(&st.paths.library_db, t.clone());
             lib.ok()
-                .and_then(|l| l.entry_thumbnail(e).map(|p| p.to_string_lossy().to_string()))
+                .and_then(|l| {
+                    l.entry_thumbnail(e)
+                        .map(|p| p.to_string_lossy().to_string())
+                })
                 .unwrap_or_default()
         })
         .unwrap_or_default();
@@ -276,7 +318,11 @@ fn content_item(ui: &App, st: &State, e: &ContentEntry) -> ContentItem {
         "{} Dateien · {} · {}",
         e.files.len(),
         format_size(e.size_bytes),
-        if e.creator.is_empty() { "unbekannt" } else { &e.creator }
+        if e.creator.is_empty() {
+            "unbekannt"
+        } else {
+            &e.creator
+        }
     );
     ContentItem {
         key: e.key.clone().into(),
@@ -335,9 +381,9 @@ fn format_size(bytes: u64) -> String {
 
 fn sort_value(idx: i32) -> &'static str {
     match idx {
-        1 => "downloads:desc",
-        2 => "date:desc",
-        _ => "favorites:desc",
+        1 => "favorites:desc",
+        2 => "downloads:desc",
+        _ => "date:desc",
     }
 }
 
@@ -382,18 +428,29 @@ fn main() -> Result<(), slint::PlatformError> {
         let http = sims4cm_core::http::HttpClient::new(paths.endpoints());
         let report = sims4cm_gallery::canary::run_canary(&http, "de");
         if json {
-            println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).unwrap_or_default()
+            );
         } else {
             println!("Selbsttest (live): {}", report.summary);
             for c in &report.checks {
                 println!(
                     "  [{}] {:<24} {} ({} ms){}{}",
-                    c.status, c.endpoint, c.message, c.elapsed_ms,
+                    c.status,
+                    c.endpoint,
+                    c.message,
+                    c.elapsed_ms,
                     if c.breaking { " BREAKING" } else { "" },
-                    c.schema_path.as_ref().map(|p| format!(" Pfad {p}")).unwrap_or_default()
+                    c.schema_path
+                        .as_ref()
+                        .map(|p| format!(" Pfad {p}"))
+                        .unwrap_or_default()
                 );
             }
-            for d in report.drift_messages() { println!("{d}"); }
+            for d in report.drift_messages() {
+                println!("{d}");
+            }
             println!("Exit-Code: {}", report.exit_code);
         }
         std::process::exit(report.exit_code);
@@ -430,7 +487,11 @@ fn main() -> Result<(), slint::PlatformError> {
             .unwrap_or_default()
             .into(),
     );
-    ui.set_settings_locale_index(if st.borrow().settings.locale.starts_with("en") { 1 } else { 0 });
+    ui.set_settings_locale_index(if st.borrow().settings.locale.starts_with("en") {
+        1
+    } else {
+        0
+    });
     ui.set_settings_delete_to_trash(st.borrow().settings.delete_to_trash);
 
     wire_callbacks(&ui, &st);
@@ -452,7 +513,9 @@ fn main() -> Result<(), slint::PlatformError> {
             s.pending.insert(scan_id, 100);
         } else {
             ui.set_tray_found(false);
-            ui.set_tray_status_text("Sims-4-Ordner nicht gefunden – bitte in den Einstellungen wählen.".into());
+            ui.set_tray_status_text(
+                "Sims-4-Ordner nicht gefunden – bitte in den Einstellungen wählen.".into(),
+            );
         }
         let locale = locale_of(&s);
         let game_dir = s.settings.game_dir.clone();
@@ -465,7 +528,10 @@ fn main() -> Result<(), slint::PlatformError> {
         let filters_id = s.send(Cmd::Filters { locale });
         s.pending.insert(filters_id, 101);
         let store_locale = locale_of(&s);
-        let store_id = s.send(Cmd::Store { locale: store_locale, game_dir: None });
+        let store_id = s.send(Cmd::Store {
+            locale: store_locale,
+            game_dir: None,
+        });
         s.pending.insert(store_id, 102);
     }
 
@@ -494,7 +560,11 @@ fn main() -> Result<(), slint::PlatformError> {
 
     if let Some(tray) = st.borrow().tray.clone() {
         if !tray.exists() {
-            msg(&ui, 2, "Tray-Ordner existiert noch nicht – wird bei Bedarf angelegt.");
+            msg(
+                &ui,
+                2,
+                "Tray-Ordner existiert noch nicht – wird bei Bedarf angelegt.",
+            );
         }
     }
 
@@ -552,7 +622,11 @@ fn handle_event(ui: &App, st_rc: &Rc<RefCell<State>>, ev: Event) {
                     return;
                 }
                 101 => {
-                    msg(ui, 2, format!("Filter konnten nicht geladen werden: {}", error.title));
+                    msg(
+                        ui,
+                        2,
+                        format!("Filter konnten nicht geladen werden: {}", error.title),
+                    );
                     return;
                 }
                 102 => {
@@ -591,7 +665,11 @@ fn handle_payload(ui: &App, st: &mut State, kind: u64, payload: Payload) {
                 if let Some(t) = &st.tray {
                     ui.set_tray_status_text(format!("Tray verbunden: {}", t.display()).into());
                 }
-                msg(ui, 0, format!("{} Inhalte in deinem Spiel gefunden.", st.content_all.len()));
+                msg(
+                    ui,
+                    0,
+                    format!("{} Inhalte in deinem Spiel gefunden.", st.content_all.len()),
+                );
             }
         }
         Payload::Filters(filters) => {
@@ -627,7 +705,11 @@ fn handle_payload(ui: &App, st: &mut State, kind: u64, payload: Payload) {
                 st.send(Cmd::FetchImage { url });
             }
             if st.cards.is_empty() {
-                msg(ui, 2, "Nichts gefunden. Versuch es mit einem anderen Suchbegriff.");
+                msg(
+                    ui,
+                    2,
+                    "Nichts gefunden. Versuch es mit einem anderen Suchbegriff.",
+                );
             } else {
                 msg(ui, 2, format!("{} Ideen gefunden.", st.cards.len()));
             }
@@ -699,7 +781,9 @@ fn handle_payload(ui: &App, st: &mut State, kind: u64, payload: Payload) {
             }
             msg(ui, if failed.is_empty() { 0 } else { 1 }, text.clone());
             ui.set_success_title(if cancelled { "Abgebrochen" } else { "Fertig!" }.into());
-            ui.set_success_text(format!("{text}\nStarte Sims 4 und schau in deine Bibliothek.").into());
+            ui.set_success_text(
+                format!("{text}\nStarte Sims 4 und schau in deine Bibliothek.").into(),
+            );
             ui.set_show_success(true);
             if let Some(t) = st.tray.clone() {
                 let scan_id = st.send(Cmd::Scan { tray: t });
@@ -714,7 +798,11 @@ fn handle_payload(ui: &App, st: &mut State, kind: u64, payload: Payload) {
                     "Gelöscht: {} Inhalte ({} Dateien){}",
                     res.deleted_keys.len(),
                     res.deleted_files,
-                    if res.used_trash { " – im Papierkorb" } else { "" }
+                    if res.used_trash {
+                        " – im Papierkorb"
+                    } else {
+                        ""
+                    }
                 ),
             );
             st.content_selected.clear();
@@ -742,7 +830,11 @@ fn handle_payload(ui: &App, st: &mut State, kind: u64, payload: Payload) {
             for o in &orphans {
                 items.push(DuplicateItem {
                     key: o.key.clone().into(),
-                    title: if o.name.is_empty() { "Ohne Namen".into() } else { o.name.clone().into() },
+                    title: if o.name.is_empty() {
+                        "Ohne Namen".into()
+                    } else {
+                        o.name.clone().into()
+                    },
                     meta: "Verwaiste Dateien (kein passender Eintrag)".into(),
                 });
                 all_keys.push(o.key.clone());
@@ -764,8 +856,17 @@ fn handle_payload(ui: &App, st: &mut State, kind: u64, payload: Payload) {
                     bad += 1;
                 }
                 items.push(ValidationItem {
-                    title: if name.is_empty() { key.clone() } else { name.clone() }.into(),
-                    status: if ok { "In Ordnung".into() } else { format!("{} Probleme", report.problems.len()).into() },
+                    title: if name.is_empty() {
+                        key.clone()
+                    } else {
+                        name.clone()
+                    }
+                    .into(),
+                    status: if ok {
+                        "In Ordnung".into()
+                    } else {
+                        format!("{} Probleme", report.problems.len()).into()
+                    },
                     ok,
                     detail: if report.problems.is_empty() {
                         format!("{} Probleme", report.problems.len()).into()
@@ -775,19 +876,32 @@ fn handle_payload(ui: &App, st: &mut State, kind: u64, payload: Payload) {
                 });
             }
             ui.set_validation_summary(
-                format!("{} Inhalte geprüft, {} mit Auffälligkeiten.", items.len(), bad).into(),
+                format!(
+                    "{} Inhalte geprüft, {} mit Auffälligkeiten.",
+                    items.len(),
+                    bad
+                )
+                .into(),
             );
             ui.set_validation_items(ModelRc::new(VecModel::from(items)));
             ui.set_show_validation(true);
         }
         Payload::Backup { files, out } => {
-            msg(ui, 0, format!("Sicherung erstellt: {} ({} Dateien)", out.display(), files));
+            msg(
+                ui,
+                0,
+                format!("Sicherung erstellt: {} ({} Dateien)", out.display(), files),
+            );
             ui.set_success_title("Sicherung fertig!".into());
             ui.set_success_text(format!("Gespeichert unter:\n{}", out.display()).into());
             ui.set_show_success(true);
         }
         Payload::Imported { count, what } => {
-            msg(ui, 0, format!("Importiert: {} Einträge aus {}", count, what));
+            msg(
+                ui,
+                0,
+                format!("Importiert: {} Einträge aus {}", count, what),
+            );
             if let Some(t) = st.tray.clone() {
                 let scan_id = st.send(Cmd::Scan { tray: t });
                 st.pending.insert(scan_id, 0);
@@ -822,12 +936,25 @@ fn handle_payload(ui: &App, st: &mut State, kind: u64, payload: Payload) {
                 .iter()
                 .map(|p| StoreItem {
                     code: p.pack_code.clone().unwrap_or_default().into(),
-                    title: p.title.clone().into(),
-                    kind: p.pack_code.as_deref().map(store_kind).unwrap_or("Pack").into(),
+                    title: clean_store_title(&p.title).into(),
+                    kind: p
+                        .pack_code
+                        .as_deref()
+                        .map(store_kind)
+                        .unwrap_or("Pack")
+                        .into(),
                     price: p.price.clone().unwrap_or_else(|| "–".into()).into(),
-                    status: if p.installed { "Installiert".into() } else { "Nicht installiert".into() },
+                    status: if p.installed {
+                        "Installiert".into()
+                    } else {
+                        "Nicht installiert".into()
+                    },
                     installed: p.installed,
-                    image: p.image_url.as_deref().map(|u| slint_image(&image_src(u))).unwrap_or_default(),
+                    image: p
+                        .image_url
+                        .as_deref()
+                        .map(|u| slint_image(&image_src(u)))
+                        .unwrap_or_default(),
                     url: p.store_url.clone().into(),
                 })
                 .collect();
@@ -836,7 +963,12 @@ fn handle_payload(ui: &App, st: &mut State, kind: u64, payload: Payload) {
                 st.send(Cmd::FetchImage { url });
             }
             ui.set_store_status(
-                format!("{} Produkte geladen. Pack-Daten: {}", st.store_products.len(), manifest_dir).into(),
+                format!(
+                    "{} Produkte geladen. Pack-Daten: {}",
+                    st.store_products.len(),
+                    manifest_dir
+                )
+                .into(),
             );
         }
         Payload::Game(info) => {
@@ -849,7 +981,11 @@ fn handle_payload(ui: &App, st: &mut State, kind: u64, payload: Payload) {
             let text = match &info.version {
                 Some(v) => {
                     let src = info.version_source.clone().unwrap_or_default();
-                    format!("Sims 4 Version {} ({})", v.display(), if src.is_empty() { "erkannt" } else { &src })
+                    format!(
+                        "Sims 4 Version {} ({})",
+                        v.display(),
+                        if src.is_empty() { "erkannt" } else { &src }
+                    )
                 }
                 None => "Spielversion nicht erkannt – in den Einstellungen eintragen".to_string(),
             };
@@ -915,8 +1051,12 @@ fn handle_payload(ui: &App, st: &mut State, kind: u64, payload: Payload) {
                 && st.settings.skipped_update_version.as_deref() != Some(info.version.as_str())
             {
                 ui.set_update_status(
-                    format!("Neue Version {} verfügbar (du hast {}).", info.version, env!("CARGO_PKG_VERSION"))
-                        .into(),
+                    format!(
+                        "Neue Version {} verfügbar (du hast {}).",
+                        info.version,
+                        env!("CARGO_PKG_VERSION")
+                    )
+                    .into(),
                 );
                 ui.set_update_url(info.url.clone().into());
                 ui.set_update_available(true);
@@ -928,47 +1068,34 @@ fn handle_payload(ui: &App, st: &mut State, kind: u64, payload: Payload) {
         Payload::Image { key, path } => {
             if let Some(p) = path {
                 let src = image_src(&p);
+                let img = slint_image(&src);
                 if let Some(idx) = st.detail_images.iter().position(|u| u == &key) {
-                    let img = slint_image(&src);
                     match idx {
-                        0 => ui.set_detail_image1(img),
-                        1 => ui.set_detail_image2(img),
-                        2 => ui.set_detail_image3(img),
+                        0 => ui.set_detail_image1(img.clone()),
+                        1 => ui.set_detail_image2(img.clone()),
+                        2 => ui.set_detail_image3(img.clone()),
                         _ => {}
                     }
                 }
-                let mut changed = false;
+                let mut card_changed = false;
                 for c in st.cards.iter_mut() {
                     if c.thumb_key == key {
-                        c.thumb = slint_image(&src);
-                        changed = true;
+                        c.thumb = img.clone();
+                        card_changed = true;
                     }
                 }
-                if changed {
-                    refresh_cards(ui, st);
+                if card_changed {
+                    update_card_image(ui, &key, &img);
                 }
-                for s in st.store_products.iter_mut() {
-                    if s.image_url.as_deref() == Some(key.as_str()) {
-                        s.image_url = Some(src.clone());
-                        changed = true;
+                let mut store_url: Option<String> = None;
+                for p in st.store_products.iter_mut() {
+                    if p.image_url.as_deref() == Some(key.as_str()) {
+                        p.image_url = Some(src.clone());
+                        store_url = Some(p.store_url.clone());
                     }
                 }
-                if changed && st.store_loaded {
-                    let items: Vec<StoreItem> = st
-                        .store_products
-                        .iter()
-                        .map(|p| StoreItem {
-                            code: p.pack_code.clone().unwrap_or_default().into(),
-                            title: p.title.clone().into(),
-                            kind: p.pack_code.as_deref().map(store_kind).unwrap_or("Pack").into(),
-                            price: p.price.clone().unwrap_or_else(|| "–".into()).into(),
-                            status: if p.installed { "Installiert".into() } else { "Nicht installiert".into() },
-                            installed: p.installed,
-                            image: p.image_url.as_deref().map(|u| slint_image(&image_src(u))).unwrap_or_default(),
-                            url: p.store_url.clone().into(),
-                        })
-                        .collect();
-                    ui.set_store_items(ModelRc::new(VecModel::from(items)));
+                if let Some(url) = store_url {
+                    update_store_image(ui, &url, &img);
                 }
             }
         }
@@ -992,6 +1119,16 @@ fn action_label(a: &str) -> String {
         "import" => "Importiert".into(),
         other => other.to_string(),
     }
+}
+
+fn clean_store_title(title: &str) -> String {
+    title
+        .replace("\\n", " ")
+        .replace("\n", " ")
+        .replace("\r", " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn store_kind(code: &str) -> &'static str {
@@ -1018,8 +1155,16 @@ fn summary_to_card(s: &GallerySummary, installed: &HashSet<String>, st: &State) 
         .unwrap_or(false);
     GalleryCard {
         slug: s.slug.clone().into(),
-        title: if s.name.is_empty() { "Ohne Namen".into() } else { s.name.clone().into() },
-        creator: if s.creator_name.is_empty() { "Unbekannt".into() } else { s.creator_name.clone().into() },
+        title: if s.name.is_empty() {
+            "Ohne Namen".into()
+        } else {
+            s.name.clone().into()
+        },
+        creator: if s.creator_name.is_empty() {
+            "Unbekannt".into()
+        } else {
+            s.creator_name.clone().into()
+        },
         kind: s.type_label().into(),
         meta: format!("⬇ {} · ♥ {}", s.downloads_count, s.favourites_count).into(),
         thumb: slint_image(&image_src(&thumb)),
@@ -1039,12 +1184,22 @@ fn apply_filters(ui: &App, st: &mut State, filters: GalleryFilters) {
         });
     }
     // Kits/Free ans Ende, sinnvoll sortiert nach Art.
-    fp.sort_by(|a, b| a.kind.as_str().cmp(b.kind.as_str()).then(a.name.as_str().cmp(b.name.as_str())));
+    fp.sort_by(|a, b| {
+        a.kind
+            .as_str()
+            .cmp(b.kind.as_str())
+            .then(a.name.as_str().cmp(b.name.as_str()))
+    });
     st.filter_packs = fp.clone();
     ui.set_filter_packs(ModelRc::new(VecModel::from(fp)));
 }
 
-fn apply_detail(ui: &App, st: &mut State, detail: &sims4cm_gallery::models::GalleryItemDetail, installed: bool) {
+fn apply_detail(
+    ui: &App,
+    st: &mut State,
+    detail: &sims4cm_gallery::models::GalleryItemDetail,
+    installed: bool,
+) {
     ui.set_detail_slug(detail.slug.clone().into());
     ui.set_detail_title(detail.name.clone().into());
     ui.set_detail_creator(
@@ -1080,7 +1235,11 @@ fn apply_detail(ui: &App, st: &mut State, detail: &sims4cm_gallery::models::Gall
         packs.push(PackItem {
             name: p.display_name.clone().into(),
             kind: p.pack_type.clone().into(),
-            status: if ok { "Vorhanden".into() } else { "Fehlt".into() },
+            status: if ok {
+                "Vorhanden".into()
+            } else {
+                "Fehlt".into()
+            },
             ok,
         });
     }
@@ -1088,15 +1247,24 @@ fn apply_detail(ui: &App, st: &mut State, detail: &sims4cm_gallery::models::Gall
     ui.set_detail_packs(ModelRc::new(VecModel::from(packs)));
     ui.set_detail_installed(installed);
     ui.set_detail_has_missing_packs(!missing.is_empty());
-    ui.set_detail_pack_summary(if count == 0 {
-        "Keine Packs nötig.".to_string()
-    } else if missing.is_empty() {
-        format!("Alle {count} nötigen Packs sind vorhanden.")
-    } else {
-        format!("Es fehlen: {}", missing.join(", "))
-    }
-    .into());
-    ui.set_detail_download_label(if installed { "Nochmal laden (ersetzt nicht)" } else { "Herunterladen" }.into());
+    ui.set_detail_pack_summary(
+        if count == 0 {
+            "Keine Packs nötig.".to_string()
+        } else if missing.is_empty() {
+            format!("Alle {count} nötigen Packs sind vorhanden.")
+        } else {
+            format!("Es fehlen: {}", missing.join(", "))
+        }
+        .into(),
+    );
+    ui.set_detail_download_label(
+        if installed {
+            "Nochmal laden (ersetzt nicht)"
+        } else {
+            "Herunterladen"
+        }
+        .into(),
+    );
 }
 
 fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
@@ -1120,7 +1288,10 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
             if page == 2 {
                 if let Some(t) = s.tray.clone() {
                     let locale = locale_of(&s);
-                    let id = s.send(Cmd::Store { locale, game_dir: t.parent().map(|p| p.to_path_buf()) });
+                    let id = s.send(Cmd::Store {
+                        locale,
+                        game_dir: t.parent().map(|p| p.to_path_buf()),
+                    });
                     s.pending.insert(id, 31);
                 }
                 ui.set_store_loading(true);
@@ -1164,10 +1335,9 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
             let ui = w.upgrade().unwrap();
             let mut s = st.borrow_mut();
             s.sort_index = idx;
-            if s.cards.is_empty() || !ui.get_query_text().is_empty() {
-                s.query = ui.get_query_text().to_string();
-                do_search(&ui, &mut s, false);
-            }
+            ui.set_sort_index(idx);
+            s.query = ui.get_query_text().to_string();
+            do_search(&ui, &mut s, false);
         });
     }
     {
@@ -1207,7 +1377,11 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
         ui.on_pick_pack(move |code, name| {
             let ui = w.upgrade().unwrap();
             let mut s = st.borrow_mut();
-            s.pack_code = if code.is_empty() { None } else { Some(code.to_string()) };
+            s.pack_code = if code.is_empty() {
+                None
+            } else {
+                Some(code.to_string())
+            };
             ui.set_active_pack_name(name);
             ui.set_show_pack_filter(false);
             s.query = ui.get_query_text().to_string();
@@ -1250,12 +1424,22 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                 ui.set_detail_image3(slint::Image::default());
                 ui.set_detail_packs(ModelRc::new(VecModel::from(Vec::<PackItem>::new())));
                 ui.set_detail_installed(card.installed);
-                ui.set_detail_download_label(if card.installed { "Nochmal laden" } else { "Herunterladen" }.into());
+                ui.set_detail_download_label(
+                    if card.installed {
+                        "Nochmal laden"
+                    } else {
+                        "Herunterladen"
+                    }
+                    .into(),
+                );
                 ui.set_detail_has_missing_packs(false);
                 ui.set_detail_pack_summary("".into());
                 ui.set_show_detail(true);
             }
-            let id = s.send(Cmd::Detail { slug: slug.to_string(), tray });
+            let id = s.send(Cmd::Detail {
+                slug: slug.to_string(),
+                tray,
+            });
             s.pending.insert(id, 2);
         });
     }
@@ -1302,7 +1486,11 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
             ui.set_busy(true);
             ui.set_busy_text("Download wird vorbereitet …".into());
             ui.set_busy_fraction(0.0);
-            let id = s.send(Cmd::Download { slug: slug.to_string(), locale, tray });
+            let id = s.send(Cmd::Download {
+                slug: slug.to_string(),
+                locale,
+                tray,
+            });
             s.pending.insert(id, 20);
         });
     }
@@ -1355,7 +1543,11 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                 None => return,
             };
             if s.query.trim().is_empty() {
-                msg(&ui, 2, "Tippe zuerst einen Suchbegriff ein – „Alles“ lädt sonst die ganze Galerie.");
+                msg(
+                    &ui,
+                    2,
+                    "Tippe zuerst einen Suchbegriff ein – „Alles“ lädt sonst die ganze Galerie.",
+                );
                 return;
             }
             let source = BatchSource::Query {
@@ -1426,7 +1618,9 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                 }
                 Err(e) => {
                     ui.set_error_title("Link nicht erkannt".into());
-                    ui.set_error_action("Kopiere einen Link zu einem Galerie-Inhalt oder einer Suche.".into());
+                    ui.set_error_action(
+                        "Kopiere einen Link zu einem Galerie-Inhalt oder einer Suche.".into(),
+                    );
                     ui.set_error_code("E-INT-001".into());
                     ui.set_error_report_id("".into());
                     ui.set_error_retryable(false);
@@ -1488,7 +1682,11 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                 }
             }
             if !launched {
-                msg(&ui, 2, "Starte Sims 4 bitte selbst – der Spielordner ist nicht bekannt.");
+                msg(
+                    &ui,
+                    2,
+                    "Starte Sims 4 bitte selbst – der Spielordner ist nicht bekannt.",
+                );
             } else {
                 msg(&ui, 0, "Sims 4 wird gestartet …");
             }
@@ -1591,7 +1789,9 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
             }
             s.pending_delete = keys;
             s.delete_single_key = None;
-            ui.set_delete_label(format!("{} ausgewählte Inhalte löschen?", s.pending_delete.len()).into());
+            ui.set_delete_label(
+                format!("{} ausgewählte Inhalte löschen?", s.pending_delete.len()).into(),
+            );
             ui.set_delete_path_text(
                 if s.settings.delete_to_trash {
                     "Sie landen im Papierkorb – du kannst sie wiederherstellen.".to_string()
@@ -1614,7 +1814,13 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                 .content_all
                 .iter()
                 .find(|e| e.key == key)
-                .map(|e| if e.name.is_empty() { "Ohne Namen".into() } else { e.name.clone() })
+                .map(|e| {
+                    if e.name.is_empty() {
+                        "Ohne Namen".into()
+                    } else {
+                        e.name.clone()
+                    }
+                })
                 .unwrap_or_else(|| key.clone());
             s.pending_delete = vec![key.clone()];
             s.delete_single_key = Some(key);
@@ -1646,7 +1852,11 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                 return;
             }
             let to_trash = s.settings.delete_to_trash;
-            let id = s.send(Cmd::Delete { keys, to_trash, tray });
+            let id = s.send(Cmd::Delete {
+                keys,
+                to_trash,
+                tray,
+            });
             s.pending.insert(id, 30);
             ui.set_show_delete_confirm(false);
         });
@@ -1677,7 +1887,11 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                 .add_filter("ZIP", &["zip"])
                 .save_file()
             {
-                let id = s.send(Cmd::Backup { keys: Some(keys), out, tray });
+                let id = s.send(Cmd::Backup {
+                    keys: Some(keys),
+                    out,
+                    tray,
+                });
                 s.pending.insert(id, 30);
             }
         });
@@ -1697,7 +1911,11 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                 .add_filter("ZIP", &["zip"])
                 .save_file()
             {
-                let id = s.send(Cmd::Backup { keys: None, out, tray });
+                let id = s.send(Cmd::Backup {
+                    keys: None,
+                    out,
+                    tray,
+                });
                 s.pending.insert(id, 30);
             }
         });
@@ -1752,7 +1970,11 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                 return;
             }
             let to_trash = s.settings.delete_to_trash;
-            let id = s.send(Cmd::Delete { keys, to_trash, tray });
+            let id = s.send(Cmd::Delete {
+                keys,
+                to_trash,
+                tray,
+            });
             s.pending.insert(id, 31);
             ui.set_show_duplicates(false);
         });
@@ -1798,7 +2020,10 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                 .add_filter("JSON", &["json"])
                 .save_file()
             {
-                let id = s.send(Cmd::History { tray, export: Some(out) });
+                let id = s.send(Cmd::History {
+                    tray,
+                    export: Some(out),
+                });
                 s.pending.insert(id, 30);
             }
             ui.set_show_history(false);
@@ -1835,8 +2060,15 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                 Some(t) => t,
                 None => return,
             };
-            if let Some(path) = rfd::FileDialog::new().add_filter("ZIP", &["zip"]).pick_file() {
-                let id = s.send(Cmd::ImportZip { path, overwrite: false, tray });
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("ZIP", &["zip"])
+                .pick_file()
+            {
+                let id = s.send(Cmd::ImportZip {
+                    path,
+                    overwrite: false,
+                    tray,
+                });
                 s.pending.insert(id, 30);
             }
         });
@@ -1852,7 +2084,11 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                 None => return,
             };
             if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                let id = s.send(Cmd::ImportFolder { path, overwrite: false, tray });
+                let id = s.send(Cmd::ImportFolder {
+                    path,
+                    overwrite: false,
+                    tray,
+                });
                 s.pending.insert(id, 30);
             }
         });
@@ -1881,11 +2117,24 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                 Some(t) => t,
                 None => return,
             };
-            if path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("zip")).unwrap_or(false) {
-                let id = s.send(Cmd::ImportZip { path, overwrite: false, tray });
+            if path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("zip"))
+                .unwrap_or(false)
+            {
+                let id = s.send(Cmd::ImportZip {
+                    path,
+                    overwrite: false,
+                    tray,
+                });
                 s.pending.insert(id, 30);
             } else {
-                let id = s.send(Cmd::ImportFolder { path, overwrite: false, tray });
+                let id = s.send(Cmd::ImportFolder {
+                    path,
+                    overwrite: false,
+                    tray,
+                });
                 s.pending.insert(id, 30);
             }
         });
@@ -1982,7 +2231,10 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
         let st = st.clone();
         ui.on_settings_browse_tray(move || {
             let ui = w.upgrade().unwrap();
-            if let Some(dir) = rfd::FileDialog::new().set_title("Sims-4-Tray-Ordner wählen").pick_folder() {
+            if let Some(dir) = rfd::FileDialog::new()
+                .set_title("Sims-4-Tray-Ordner wählen")
+                .pick_folder()
+            {
                 let mut s = st.borrow_mut();
                 s.settings.tray_dir = Some(dir.clone());
                 s.tray = Some(dir.clone());
@@ -2000,7 +2252,10 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
         let st = st.clone();
         ui.on_settings_browse_game(move || {
             let ui = w.upgrade().unwrap();
-            if let Some(dir) = rfd::FileDialog::new().set_title("Sims-4-Spielordner wählen").pick_folder() {
+            if let Some(dir) = rfd::FileDialog::new()
+                .set_title("Sims-4-Spielordner wählen")
+                .pick_folder()
+            {
                 let mut s = st.borrow_mut();
                 s.settings.game_dir = Some(dir.clone());
                 ui.set_settings_game_text(dir.display().to_string().into());
@@ -2019,23 +2274,50 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
         ui.on_settings_save(move || {
             let ui = w.upgrade().unwrap();
             let mut s = st.borrow_mut();
-            let locale = if ui.get_settings_locale_index() == 1 { "en" } else { "de" };
+            let locale = if ui.get_settings_locale_index() == 1 {
+                "en"
+            } else {
+                "de"
+            };
             s.settings.locale = locale.to_string();
             s.settings.delete_to_trash = ui.get_settings_delete_to_trash();
             let tray_text = ui.get_settings_tray_text().trim().to_string();
-            s.settings.tray_dir = if tray_text.is_empty() { None } else { Some(PathBuf::from(tray_text.clone())) };
-            s.tray = s.settings.tray_dir.clone().or_else(|| detect_tray_dir(&s.settings));
+            s.settings.tray_dir = if tray_text.is_empty() {
+                None
+            } else {
+                Some(PathBuf::from(tray_text.clone()))
+            };
+            s.tray = s
+                .settings
+                .tray_dir
+                .clone()
+                .or_else(|| detect_tray_dir(&s.settings));
             let game_text = ui.get_settings_game_text().trim().to_string();
-            s.settings.game_dir = if game_text.is_empty() { None } else { Some(PathBuf::from(game_text)) };
+            s.settings.game_dir = if game_text.is_empty() {
+                None
+            } else {
+                Some(PathBuf::from(game_text))
+            };
             let version_text = ui.get_settings_version_text().trim().to_string();
-            s.settings.game_version_manual = if version_text.is_empty() { None } else { Some(version_text) };
+            s.settings.game_version_manual = if version_text.is_empty() {
+                None
+            } else {
+                Some(version_text)
+            };
             match s.settings.save(&s.paths.settings_file) {
                 Ok(_) => msg(&ui, 0, "Einstellungen gespeichert."),
-                Err(e) => msg(&ui, 1, format!("Einstellungen konnten nicht gespeichert werden: {e}")),
+                Err(e) => msg(
+                    &ui,
+                    1,
+                    format!("Einstellungen konnten nicht gespeichert werden: {e}"),
+                ),
             }
             let install = s.settings.game_dir.clone();
             let version = s.settings.game_version_manual.clone();
-            s.send(Cmd::Game { install_dir: install, version });
+            s.send(Cmd::Game {
+                install_dir: install,
+                version,
+            });
             if let Some(t) = s.tray.clone() {
                 ui.set_tray_found(true);
                 ui.set_tray_status_text(format!("Tray: {}", t.display()).into());

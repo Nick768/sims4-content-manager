@@ -106,7 +106,10 @@ impl AppError {
 
     /// Kurzer Kontext für Log/Debug.
     pub fn summary(&self) -> String {
-        format!("[{}] {} – {} (report {})", self.code, self.title, self.detail, self.report_id)
+        format!(
+            "[{}] {} – {} (report {})",
+            self.code, self.title, self.detail, self.report_id
+        )
     }
 
     /// Vollständiger, kopierbarer Bericht für Bugreports / Diagnose-UI.
@@ -132,7 +135,11 @@ impl AppError {
 
 impl fmt::Display for AppError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "[{}] {} – {} (report {})", self.code, self.title, self.detail, self.report_id)
+        write!(
+            f,
+            "[{}] {} – {} (report {})",
+            self.code, self.title, self.detail, self.report_id
+        )
     }
 }
 
@@ -172,7 +179,9 @@ pub fn schema_drift(
     .with_context("response_snippet", snippet)
     .with_context("drift", if breaking { "breaking" } else { "info" })
     .retryable(false)
-    .with_hint("Endpunkt-Konfiguration data/endpoints.json prüfen oder neues Release installieren.");
+    .with_hint(
+        "Endpunkt-Konfiguration data/endpoints.json prüfen oder neues Release installieren.",
+    );
     e
 }
 

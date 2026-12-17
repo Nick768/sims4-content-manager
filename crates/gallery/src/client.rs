@@ -328,11 +328,7 @@ impl<'a> GalleryClient<'a> {
         Ok(value)
     }
 
-    fn parse_json(
-        &self,
-        url: &str,
-        resp: &HttpResponse,
-    ) -> Result<serde_json::Value, AppError> {
+    fn parse_json(&self, url: &str, resp: &HttpResponse) -> Result<serde_json::Value, AppError> {
         match serde_json::from_slice::<serde_json::Value>(&resp.body) {
             Ok(v) => Ok(v),
             Err(e) => Err(AppError::new(
@@ -354,7 +350,9 @@ pub fn encode_query(s: &str) -> String {
     let mut out = String::with_capacity(s.len() * 3);
     for b in s.as_bytes() {
         let c = *b as char;
-        if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '!' | '~' | '*' | '\'' | '(' | ')') {
+        if c.is_ascii_alphanumeric()
+            || matches!(c, '-' | '_' | '.' | '!' | '~' | '*' | '\'' | '(' | ')')
+        {
             out.push(c);
         } else {
             out.push_str(&format!("%{:02X}", b));

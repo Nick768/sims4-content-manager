@@ -110,10 +110,7 @@ pub fn detect_tray_dir(settings: &AppSettings) -> Option<PathBuf> {
     // does not exist yet.
     if cfg!(windows) {
         if let Some(profile) = std::env::var_os("USERPROFILE") {
-            return Some(
-                PathBuf::from(profile)
-                    .join("Documents/Electronic Arts/The Sims 4/Tray"),
-            );
+            return Some(PathBuf::from(profile).join("Documents/Electronic Arts/The Sims 4/Tray"));
         }
     }
     None
