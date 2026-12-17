@@ -126,6 +126,9 @@ component AppButton inherits Rectangle {
         vertical-alignment: center;
         width: 100%;
         height: 100%;
+        padding-left: 10px;
+        padding-right: 10px;
+        overflow: elide;
     }
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -155,6 +158,7 @@ component Chip inherits Rectangle {
         height: 100%;
         padding-left: 8px;
         padding-right: 8px;
+        overflow: elide;
     }
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -206,6 +210,7 @@ component Badge inherits Rectangle {
         height: 100%;
         padding-left: 8px;
         padding-right: 8px;
+        overflow: elide;
     }
 }
 
@@ -258,6 +263,7 @@ component HeaderButton inherits Rectangle {
         height: 100%;
         padding-left: 14px;
         padding-right: 14px;
+        overflow: elide;
     }
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -451,6 +457,11 @@ export component App inherits Window {
     in-out property <bool> show-store-confirm: false;
     in-out property <string> store-confirm-code: "";
     in-out property <string> store-confirm-name: "";
+    in-out property <bool> show-dependency-dialog: false;
+    in-out property <string> dependency-title;
+    in-out property <string> dependency-summary;
+    in-out property <[PackItem]> dependency-packs;
+    in-out property <bool> dependency-can-install: false;
 
     // Dialoge
     in-out property <bool> show-success: false;
@@ -535,6 +546,9 @@ export component App inherits Window {
     callback store-confirm-install();
     callback store-cancel-install();
     callback store-close();
+    callback dependency-install-all();
+    callback dependency-content-only();
+    callback dependency-cancel();
 
     callback settings-browse-tray();
     callback settings-browse-game();
@@ -598,6 +612,8 @@ export component App inherits Window {
                     font-size: 15px;
                     color: Theme.muted;
                     vertical-alignment: center;
+                    overflow: elide;
+                    max-width: 440px;
                 }
             }
         }
@@ -785,16 +801,16 @@ export component App inherits Window {
                     HorizontalLayout {
                         spacing: 8px;
                         AppButton {
-                            label: root.content-selected-count > 0 ? "Auswahl löschen (" + root.content-selected-count + ")" : "Auswahl löschen";
+                            label: root.content-selected-count > 0 ? "Löschen (" + root.content-selected-count + ")" : "Löschen";
                             danger: root.content-selected-count > 0;
                             compact: true;
                             enabled: root.content-selected-count > 0 && !root.busy;
                             clicked => { root.content-delete-selected(); }
                         }
-                        AppButton { label: root.content-selected-count == root.content-total-count && root.content-total-count > 0 ? "Keine auswählen" : "Alle auswählen"; compact: true; clicked => { if (root.content-selected-count == root.content-total-count && root.content-total-count > 0) { root.content-select-none(); } else { root.content-select-all(); } } }
-                        AppButton { label: "💾 Alles als ZIP sichern"; compact: true; enabled: !root.busy; clicked => { root.content-backup-all(); } }
+                        AppButton { label: root.content-selected-count == root.content-total-count && root.content-total-count > 0 ? "Keine" : "Alle auswählen"; compact: true; clicked => { if (root.content-selected-count == root.content-total-count && root.content-total-count > 0) { root.content-select-none(); } else { root.content-select-all(); } } }
+                        AppButton { label: "💾 Alles als ZIP"; compact: true; enabled: !root.busy; clicked => { root.content-backup-all(); } }
                         AppButton { label: "💾 Auswahl als ZIP"; compact: true; enabled: root.content-selected-count > 0 && !root.busy; clicked => { root.content-backup-selected(); } }
-                        AppButton { label: "Doppelte finden"; compact: true; enabled: !root.busy; clicked => { root.content-duplicates(); } }
+                        AppButton { label: "Doppelte"; compact: true; enabled: !root.busy; clicked => { root.content-duplicates(); } }
                         Rectangle { horizontal-stretch: 1; background: Colors.transparent; }
                     }
                     HorizontalLayout {
@@ -982,9 +998,9 @@ export component App inherits Window {
                                 VerticalLayout {
                                     spacing: 8px;
                                     alignment: center;
-                                    AppButton { label: "Im Browser öffnen"; compact: true; enabled: item.url != ""; clicked => { root.store-open-url(item.url); } }
+                                    AppButton { label: "Im Browser"; compact: true; enabled: item.url != ""; clicked => { root.store-open-url(item.url); } }
                                     if !item.installed && item.code != "" : AppButton {
-                                        label: "Kostenlos laden (experimentell)";
+                                        label: "Laden (experimentell)";
                                         compact: true;
                                         enabled: !root.busy;
                                         clicked => { root.store-install(item.code, item.title); }
@@ -1218,11 +1234,11 @@ export component App inherits Window {
 
                         Text { text: "Dafür brauchst du diese Erweiterungen"; font-size: 19px; font-weight: 700; color: Theme.ink; padding-top: 6px; }
                         if root.detail-has-missing-packs : Rectangle {
-                            height: 44px;
+                            height: 54px;
                             border-radius: 10px;
                             background: Theme.amber-soft;
                             Text {
-                                text: "⚠ Es fehlen Erweiterungen: " + root.detail-pack-summary + ". Du kannst trotzdem laden – evtl. fehlen Teile im Spiel.";
+                                text: "⚠ Es fehlen Erweiterungen. Du kannst trotzdem laden – evtl. fehlen Teile im Spiel. Die fehlenden Packs stehen in der Liste.";
                                 font-size: 14px;
                                 color: Theme.amber;
                                 width: 100%; height: 100%;
@@ -1244,7 +1260,7 @@ export component App inherits Window {
                             HorizontalLayout {
                                 padding-left: 12px; padding-right: 8px; spacing: 10px;
                                 Text { text: p.name; font-size: 15px; color: Theme.ink; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
-                                Text { text: p.kind; font-size: 13px; color: Theme.muted; vertical-alignment: center; }
+                                Text { text: p.kind; font-size: 13px; color: Theme.muted; vertical-alignment: center; overflow: elide; max-width: 150px; }
                                 Badge { label: p.status; good: p.ok; warn: !p.ok; }
                             }
                         }
@@ -1339,8 +1355,8 @@ export component App inherits Window {
         x: 0px; y: 0px; width: root.width; height: root.height; background: #00000099; z: 30;
         TouchArea { x: 0px; y: 0px; width: 100%; height: 100%; clicked => { root.close-success(); } }
         Rectangle {
-            x: (parent.width - 580px) / 2; y: (parent.height - 440px) / 2;
-            width: 580px; height: 440px;
+            x: (parent.width - 580px) / 2; y: (parent.height - 480px) / 2;
+            width: 580px; height: 480px;
             border-radius: 22px; background: Theme.panel;
             VerticalLayout {
                 padding: 28px; spacing: 14px; alignment: center;
@@ -1349,7 +1365,7 @@ export component App inherits Window {
                     Text { text: "✓"; font-size: 56px; font-weight: 800; color: #ffffff; horizontal-alignment: center; vertical-alignment: center; width: 100%; height: 100%; }
                 }
                 Text { text: root.success-title; font-size: 28px; font-weight: 800; color: Theme.ink; horizontal-alignment: center; }
-                Text { text: root.success-text; font-size: 18px; color: Theme.muted; horizontal-alignment: center; wrap: word-wrap; }
+                Text { text: root.success-text; font-size: 18px; color: Theme.muted; horizontal-alignment: center; wrap: word-wrap; max-height: 140px; overflow: elide; }
                 Rectangle { height: 8px; background: Colors.transparent; }
                 HorizontalLayout {
                     spacing: 12px;
@@ -1372,10 +1388,10 @@ export component App inherits Window {
                 padding: 24px; spacing: 12px;
                 HorizontalLayout {
                     spacing: 12px; height: 44px;
-                    Text { text: "⚠ " + root.error-title; font-size: 23px; font-weight: 800; color: Theme.red; horizontal-stretch: 1; vertical-alignment: center; wrap: word-wrap; }
+                    Text { text: "⚠ " + root.error-title; font-size: 23px; font-weight: 800; color: Theme.red; horizontal-stretch: 1; vertical-alignment: center; wrap: word-wrap; max-height: 50px; overflow: elide; }
                     AppButton { label: "Schließen"; compact: true; clicked => { root.close-error(); } }
                 }
-                Text { text: root.error-action; font-size: 18px; color: Theme.ink; wrap: word-wrap; }
+                Text { text: root.error-action; font-size: 18px; color: Theme.ink; wrap: word-wrap; max-height: 80px; overflow: elide; }
                 Rectangle {
                     vertical-stretch: 1;
                     border-radius: 10px; background: #f7f3ec; border-width: 1px; border-color: Theme.border;
@@ -1402,12 +1418,12 @@ export component App inherits Window {
         x: 0px; y: 0px; width: root.width; height: root.height; background: #00000099; z: 30;
         TouchArea { x: 0px; y: 0px; width: 100%; height: 100%; clicked => { root.cancel-delete(); } }
         Rectangle {
-            x: (parent.width - 620px) / 2; y: (parent.height - 320px) / 2;
-            width: 620px; height: 320px; border-radius: 20px; background: Theme.panel;
+            x: (parent.width - 620px) / 2; y: (parent.height - 390px) / 2;
+            width: 620px; height: 390px; border-radius: 20px; background: Theme.panel;
             VerticalLayout {
                 padding: 24px; spacing: 14px;
                 Text { text: "Wirklich löschen?"; font-size: 26px; font-weight: 800; color: Theme.ink; }
-                Text { text: root.delete-label; font-size: 18px; color: Theme.ink; wrap: word-wrap; }
+                Text { text: root.delete-label; font-size: 18px; color: Theme.ink; wrap: word-wrap; max-height: 56px; overflow: elide; }
                 Text {
                     text: root.settings-delete-to-trash ? "Der Inhalt verschwindet aus deiner Bibliothek. Er landet im Papierkorb und kann wiederhergestellt werden." : "Der Inhalt wird endgültig gelöscht und kann nicht wiederhergestellt werden.";
                     font-size: 15px; color: Theme.muted; wrap: word-wrap;
@@ -1543,6 +1559,51 @@ export component App inherits Window {
         }
     }
 
+    // ---------- Overlay: Abhängigkeiten ----------
+    if root.show-dependency-dialog : Rectangle {
+        x: 0px; y: 0px; width: root.width; height: root.height; background: #00000099; z: 28;
+        TouchArea { x: 0px; y: 0px; width: 100%; height: 100%; clicked => { root.dependency-cancel(); } }
+        Rectangle {
+            x: (parent.width - 660px) / 2; y: (parent.height - 500px) / 2;
+            width: 660px; height: 500px; border-radius: 20px; background: Theme.panel;
+            VerticalLayout {
+                padding: 24px; spacing: 12px;
+                Text { text: "Fehlende Erweiterungen"; font-size: 24px; font-weight: 800; color: Theme.ink; }
+                Text { text: root.dependency-title; font-size: 18px; font-weight: 600; color: Theme.ink; wrap: word-wrap; max-height: 56px; overflow: elide; }
+                Text { text: root.dependency-summary; font-size: 15px; color: Theme.muted; wrap: word-wrap; }
+                if root.dependency-packs.length > 0 : ScrollView {
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                    VerticalLayout {
+                        spacing: 6px;
+                        for p in root.dependency-packs : Rectangle {
+                            height: 42px; border-radius: 10px;
+                            background: #faf7f1; border-width: 1px; border-color: Theme.border;
+                            HorizontalLayout {
+                                padding-left: 12px; padding-right: 8px; spacing: 10px;
+                                Text { text: p.name; font-size: 15px; color: Theme.ink; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                                Text { text: p.kind; font-size: 13px; color: Theme.muted; vertical-alignment: center; overflow: elide; max-width: 130px; }
+                                Badge { label: "Fehlt"; warn: true; }
+                            }
+                        }
+                    }
+                }
+                if !root.dependency-can-install : Text {
+                    text: "Spielordner nicht erkannt – Packs können nicht automatisch installiert werden. Stelle den Spielordner in den Einstellungen ein oder lade nur den Inhalt.";
+                    font-size: 14px; color: Theme.amber; wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 10px; height: 50px;
+                    AppButton { label: "Abbrechen"; compact: true; clicked => { root.dependency-cancel(); } }
+                    Rectangle { horizontal-stretch: 1; background: Colors.transparent; }
+                    AppButton { label: "Nur Inhalt laden"; compact: true; clicked => { root.dependency-content-only(); } }
+                    AppButton { label: "Packs mitinstallieren"; primary: true; compact: true; enabled: root.dependency-can-install; clicked => { root.dependency-install-all(); } }
+                }
+            }
+        }
+    }
+
     // ---------- Overlay: Store-Pack bestätigen ----------
     if root.show-store-confirm : Rectangle {
         x: 0px; y: 0px; width: root.width; height: root.height; background: #00000099; z: 30;
@@ -1553,7 +1614,7 @@ export component App inherits Window {
             VerticalLayout {
                 padding: 24px; spacing: 12px;
                 Text { text: "Kostenlos laden (experimentell)"; font-size: 24px; font-weight: 800; color: Theme.ink; }
-                Text { text: root.store-confirm-name + " (" + root.store-confirm-code + ")"; font-size: 19px; font-weight: 600; color: Theme.ink; }
+                Text { text: root.store-confirm-name + " (" + root.store-confirm-code + ")"; font-size: 19px; font-weight: 600; color: Theme.ink; wrap: word-wrap; max-height: 58px; overflow: elide; }
                 Text {
                     text: "Achtung: Der Download kostenpflichtiger Packs ist experimentell und kann bei Spiel-Updates nicht mehr funktionieren. Vor der Installation wird ein Backup angelegt. Wenn kein Manifest vorhanden ist, bricht der Download mit einer Meldung ab.";
                     font-size: 15px; color: Theme.amber; wrap: word-wrap;
