@@ -27,6 +27,21 @@ clientseitig als Tray-Dateien rekonstruiert.
   Pack-Download per Manifest (`data/packs/<CODE>.json`) mit Backup.
 - **Spielversion**: erkennt Installation und liest die Version aus der Spiel-Binary
   (Anzeige, keine Blockade). Fehlt das Spiel, läuft der Galerie-Modus vollständig.
+- **Mods**: lokaler Mod-Manager für den Mods-Ordner – rekursiver Scan von
+  `.package`/`.ts4script` (Größe, Datum, SHA-256, DBPF-/ZIP-Headerprüfung),
+  Duplikate und Namenskonflikte, Warnungen (zu tiefe Skripte, unbekannte Endungen),
+  Aktivieren/Deaktivieren per `.disabled`, Löschen in den Papierkorb. Mod-Downloads
+  sind bewusst nicht eingebaut, da keine legalen/offiziellen Quellen hinterlegt sind.
+- **Fehlerprotokolle**: liest lokal `lastException*`, `lastUIException*`,
+  `lastCrash*` und `GameLogs`/`Logs`, zeigt Fehlerkern/Stacktrace, verdächtige
+  installierte Mods und fehlende referenzierte Dateien. Rein lokal, keine Diagnosegarantie.
+- **Zeitverlauf**: installierte/gelöschte/importierte Inhalte und Packs, erstmaliges
+  Sehen von Mods, Aktivieren/Deaktivieren/Ändern/Entfernen sowie Fehlerereignisse
+  (dedupliziert mit letztem Auftreten). In Mod- und Fehlerlisten werden passende
+  „Kurz zuvor“-Hinweise (14 Tage für Mods, 3 Tage für Installationen/Packs) eingeblendet,
+  um Rückschlüsse auf Mod-/Pack-Probleme zu ziehen.
+- **Fenster**: mindestens 1000×700, frei größer ziehbar; die Galerie zeigt dann
+  automatisch 4 (ab 1250 px) bzw. 5 (ab 1600 px) Karten pro Zeile.
 - **Selbstdiagnose**: `--selftest` prüft alle EA-Schnittstellen (Canary/Drift-Erkennung).
 - **Update-Hinweis**: stiller Check gegen GitHub Releases, Button in den Einstellungen.
 
@@ -37,6 +52,8 @@ Die Release-EXE ist portabel (keine Runtime, kein WebView, Software-Rendering).
 1. `Sims4ContentManager.exe` starten.
 2. In der Galerie suchen oder einen Galerie-Link einfügen und „Herunterladen“ klicken.
 3. In Sims 4: Galerie → Meine Bibliothek.
+4. Weitere Reiter: **Meine Sachen** (Verwalten, Backup, Verlauf), **Store**,
+   **Mods** (lokaler Mod-Ordner) und **Fehler** (lokale Spielprotokolle).
 
 Tray-Pfad: `Dokumente\Electronic Arts\The Sims 4\Tray` (wird automatisch erkannt,
 inkl. OneDrive/Deutsch; in den Einstellungen änderbar).

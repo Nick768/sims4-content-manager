@@ -10,10 +10,18 @@ use serde::{Deserialize, Serialize};
 use sims4cm_core::error::{AppError, ErrorCode};
 use sims4cm_gallery::fetch::DownloadedItem;
 use sims4cm_gallery::tray::{uuid2guid, EXCHANGE_BLUEPRINT, EXCHANGE_HOUSEHOLD, EXCHANGE_ROOM};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+fn fmt_ts(ts: i64) -> String {
+    use chrono::TimeZone;
+    match chrono::Local.timestamp_opt(ts, 0).single() {
+        Some(dt) => dt.format("%d.%m.%Y %H:%M").to_string(),
+        None => "?".to_string(),
+    }
+}
 
 fn now() -> i64 {
     SystemTime::now()
@@ -259,7 +267,28 @@ impl Library {
                 path TEXT NOT NULL,
                 fetched_at INTEGER NOT NULL
             );
-            INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', '1');",
+            CREATE TABLE IF NOT EXISTS mod_seen (
+                path TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                first_seen INTEGER NOT NULL,
+                last_seen INTEGER NOT NULL,
+                last_enabled INTEGER NOT NULL DEFAULT 1,
+                sha256 TEXT,
+                missing_at INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS error_events (
+                signature TEXT PRIMARY KEY,
+                first_seen INTEGER NOT NULL,
+                last_seen INTEGER NOT NULL,
+                occurrences INTEGER NOT NULL DEFAULT 1,
+                title TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                summary TEXT,
+                suspected TEXT,
+                not_installed TEXT,
+                log_name TEXT
+            );
+            INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', '2');",
         )
         .map_err(db_err)?;
         tx.commit().map_err(db_err)?;
@@ -430,6 +459,232 @@ impl Library {
             "INSERT INTO history(ts, action, item_name, remote_id, detail) VALUES (?1,?2,?3,?4,?5)",
             params![now(), action, name, remote_id, detail],
         );
+    }
+
+    /// Erfasst einen Mods-Scan: neue Mods, Aktivierung/Deaktivierung, Änderungen
+    /// und verschwundene Dateien landen mit Zeitstempel in Verlauf und `mod_seen`.
+    /// Rückgabe: Anzahl zum ersten Mal gesehener Mods.
+    pub fn record_mod_scan(&self, entries: &[(String, String, bool, Option<String>)]) -> usize {
+        let ts = now();
+        let mut present: HashSet<String> = HashSet::new();
+        let mut newly_seen = 0usize;
+        for (path, name, enabled, sha256) in entries {
+            present.insert(path.clone());
+            let existing: Option<(Option<i64>, i64, Option<String>)> = self
+                .conn
+                .query_row(
+                    "SELECT missing_at, last_enabled, sha256 FROM mod_seen WHERE path = ?1",
+                    params![path],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()
+                .unwrap_or(None);
+            match existing {
+                None => {
+                    let _ = self.conn.execute(
+                        "INSERT INTO mod_seen(path, name, first_seen, last_seen, last_enabled, sha256, missing_at) \
+                         VALUES (?1, ?2, ?3, ?3, ?4, ?5, NULL)",
+                        params![path, name, ts, *enabled as i64, sha256],
+                    );
+                    self.log_history(
+                        "mod_seen",
+                        name,
+                        None,
+                        Some(&format!("zuerst gesehen: {path}")),
+                    );
+                    newly_seen += 1;
+                }
+                Some((missing_at, last_enabled, old_sha)) => {
+                    if missing_at.is_some() {
+                        self.log_history(
+                            "mod_found",
+                            name,
+                            None,
+                            Some(&format!("wieder im Mods-Ordner: {path}")),
+                        );
+                    }
+                    if last_enabled != *enabled as i64 {
+                        self.log_history(
+                            if *enabled { "mod_enabled" } else { "mod_disabled" },
+                            name,
+                            None,
+                            Some(path),
+                        );
+                    }
+                    if let (Some(old), Some(new)) = (old_sha.as_deref(), sha256.as_deref()) {
+                        if old != new {
+                            self.log_history(
+                                "mod_changed",
+                                name,
+                                None,
+                                Some(&format!("Datei geändert: {path}")),
+                            );
+                        }
+                    }
+                    let _ = self.conn.execute(
+                        "UPDATE mod_seen SET name = ?2, last_seen = ?3, last_enabled = ?4, \
+                         sha256 = ?5, missing_at = NULL WHERE path = ?1",
+                        params![path, name, ts, *enabled as i64, sha256],
+                    );
+                }
+            }
+        }
+        let mut gone: Vec<(String, String)> = Vec::new();
+        if let Ok(mut stmt) = self
+            .conn
+            .prepare("SELECT path, name FROM mod_seen WHERE missing_at IS NULL")
+        {
+            if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+                for r in rows.flatten() {
+                    if !present.contains(&r.0) {
+                        gone.push(r);
+                    }
+                }
+            }
+        }
+        for (path, name) in gone {
+            let _ = self.conn.execute(
+                "UPDATE mod_seen SET missing_at = ?2 WHERE path = ?1",
+                params![path, ts],
+            );
+            self.log_history(
+                "mod_removed",
+                &name,
+                None,
+                Some(&format!("nicht mehr im Mods-Ordner: {path}")),
+            );
+        }
+        newly_seen
+    }
+
+    /// Liefert für alle bekannten Mods den Zeitpunkt des ersten Sehens
+    /// (Pfad -> Unix-Sekunden).
+    pub fn mod_first_seen(&self) -> BTreeMap<String, i64> {
+        let mut out = BTreeMap::new();
+        if let Ok(mut stmt) = self
+            .conn
+            .prepare("SELECT path, first_seen FROM mod_seen")
+        {
+            if let Ok(rows) = stmt.query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            }) {
+                for r in rows.flatten() {
+                    out.insert(r.0, r.1);
+                }
+            }
+        }
+        out
+    }
+
+    /// Erfasst Fehlerprotokoll-Befunde (dedupliziert über Signatur). Rückgabe:
+    /// Anzahl neu aufgenommener Fehler.
+    pub fn record_error_events(
+        &self,
+        entries: &[(String, String, String, String, Option<i64>, String, String)],
+    ) -> usize {
+        let mut new_count = 0usize;
+        for (signature, title, kind, summary, modified, suspected, not_installed) in entries {
+            let ts = modified.unwrap_or_else(now);
+            let existing: Option<(i64, i64)> = self
+                .conn
+                .query_row(
+                    "SELECT last_seen, occurrences FROM error_events WHERE signature = ?1",
+                    params![signature],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .unwrap_or(None);
+            let mut detail = format!("{kind}: {summary}");
+            if !suspected.is_empty() {
+                detail.push_str(&format!(" · verdächtig: {suspected}"));
+            }
+            if !not_installed.is_empty() {
+                detail.push_str(&format!(" · fehlend: {not_installed}"));
+            }
+            match existing {
+                None => {
+                    let _ = self.conn.execute(
+                        "INSERT INTO error_events(signature, first_seen, last_seen, occurrences, title, kind, summary, suspected, not_installed) \
+                         VALUES (?1, ?2, ?2, 1, ?3, ?4, ?5, ?6, ?7)",
+                        params![signature, ts, title, kind, summary, suspected, not_installed],
+                    );
+                    self.log_history("error", title, None, Some(&detail));
+                    new_count += 1;
+                }
+                Some((last_seen, occurrences)) => {
+                    let newer = ts > last_seen;
+                    let _ = self.conn.execute(
+                        "UPDATE error_events SET last_seen = MAX(last_seen, ?2), occurrences = ?3, \
+                         title = ?4, kind = ?5, summary = ?6, suspected = ?7, not_installed = ?8 \
+                         WHERE signature = ?1",
+                        params![
+                            signature,
+                            ts,
+                            if newer { occurrences + 1 } else { occurrences },
+                            title,
+                            kind,
+                            summary,
+                            suspected,
+                            not_installed
+                        ],
+                    );
+                    if newer {
+                        self.log_history("error", title, None, Some(&format!("erneut aufgetreten · {detail}")));
+                    }
+                }
+            }
+        }
+        new_count
+    }
+
+    /// Liefert mögliche zeitliche Auslöser für einen Fehlerzeitpunkt: Mods, die
+    /// kurz zuvor erstmals gesehen wurden, sowie Installations-/Aktivierungs-
+    /// ereignisse der letzten Tage.
+    pub fn correlation_hints(&self, ts: i64) -> String {
+        let mut hints: Vec<String> = Vec::new();
+        let cutoff = ts - 14 * 86_400;
+        if let Ok(mut stmt) = self.conn.prepare(
+            "SELECT name, first_seen FROM mod_seen \
+             WHERE first_seen BETWEEN ?1 AND ?2 \
+               AND (missing_at IS NULL OR missing_at >= ?2) \
+             ORDER BY first_seen DESC LIMIT 5",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![cutoff, ts], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+            }) {
+                for r in rows.flatten() {
+                    hints.push(format!("Mod „{}“ (erstmals gesehen {})", r.0, fmt_ts(r.1)));
+                }
+            }
+        }
+        let event_cutoff = ts - 3 * 86_400;
+        if let Ok(mut stmt) = self.conn.prepare(
+            "SELECT action, item_name, ts FROM history \
+             WHERE ts BETWEEN ?1 AND ?2 \
+               AND action IN ('install','import','pack_install','mod_enabled','mod_changed') \
+             ORDER BY ts DESC LIMIT 4",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![event_cutoff, ts], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+            }) {
+                for r in rows.flatten() {
+                    let label = match r.0.as_str() {
+                        "install" => "Installiert",
+                        "import" => "Importiert",
+                        "pack_install" => "Pack installiert",
+                        "mod_enabled" => "Mod aktiviert",
+                        "mod_changed" => "Mod geändert",
+                        other => other,
+                    };
+                    hints.push(format!("{label}: „{}“ ({})", r.1, fmt_ts(r.2)));
+                }
+            }
+        }
+        if hints.is_empty() {
+            String::new()
+        } else {
+            format!("Kurz zuvor: {}", hints.join("; "))
+        }
     }
 
     /// Installiert ein heruntergeladenes Galerie-Objekt atomar in den Tray-Ordner.
@@ -1173,6 +1428,73 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].name, "Testhaus");
         assert_eq!(entries[0].origin, "foreign");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mod_history_first_seen_and_correlation() {
+        let root = tmp_dir("modhist");
+        let lib = Library::in_memory(root.join("Tray")).unwrap();
+        let path = "Mods/test.package".to_string();
+        let entries = vec![(path.clone(), "Testmod".to_string(), true, Some("abc".into()))];
+        assert_eq!(lib.record_mod_scan(&entries), 1);
+        assert_eq!(lib.record_mod_scan(&entries), 0);
+        let actions: Vec<String> = lib
+            .history(50)
+            .unwrap()
+            .into_iter()
+            .map(|h| h.action)
+            .collect();
+        assert_eq!(actions.iter().filter(|a| *a == "mod_seen").count(), 1);
+        let hints = lib.correlation_hints(now() + 10);
+        assert!(hints.contains("Testmod"));
+        // deaktivieren und entfernen
+        let disabled = vec![(path.clone(), "Testmod".to_string(), false, Some("abc".into()))];
+        assert_eq!(lib.record_mod_scan(&disabled), 0);
+        assert_eq!(lib.record_mod_scan(&[]), 0);
+        let actions: Vec<String> = lib
+            .history(50)
+            .unwrap()
+            .into_iter()
+            .map(|h| h.action)
+            .collect();
+        assert!(actions.iter().any(|a| a == "mod_disabled"));
+        assert!(actions.iter().any(|a| a == "mod_removed"));
+        // erneutes Erscheinen wird nicht als "erstmals gesehen" gezählt
+        assert_eq!(lib.record_mod_scan(&entries), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn error_history_dedupes_and_counts_newer_occurrence() {
+        let root = tmp_dir("errhist");
+        let lib = Library::in_memory(root.join("Tray")).unwrap();
+        let ts = 1_700_000_000i64;
+        let entries = vec![(
+            "lastException.txt|lastException|TypeError".to_string(),
+            "TypeError".to_string(),
+            "lastException".to_string(),
+            "Something failed".to_string(),
+            Some(ts),
+            "broken.package".to_string(),
+            String::new(),
+        )];
+        assert_eq!(lib.record_error_events(&entries), 1);
+        // gleicher Zeitstempel -> kein neuer Eintrag
+        assert_eq!(lib.record_error_events(&entries), 0);
+        // neuere Datei -> erneutes Auftreten im Verlauf
+        let mut newer = entries.clone();
+        newer[0].4 = Some(ts + 60);
+        assert_eq!(lib.record_error_events(&newer), 0);
+        let count = lib
+            .history(50)
+            .unwrap()
+            .into_iter()
+            .filter(|h| h.action == "error")
+            .count();
+        assert_eq!(count, 2);
+        let hints = lib.correlation_hints(ts + 60);
+        assert!(hints.contains("broken.package") == false); // Mods, nicht Fehlertext
         let _ = std::fs::remove_dir_all(&root);
     }
 

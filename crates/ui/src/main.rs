@@ -54,6 +54,7 @@ struct State {
     pending: HashMap<u64, u64>,
     // Galerie
     cards: Vec<GalleryCard>,
+    gallery_columns: i32,
     selected_slugs: HashSet<String>,
     query: String,
     offset: usize,
@@ -114,6 +115,7 @@ impl State {
             next_id: 1,
             pending: HashMap::new(),
             cards: Vec::new(),
+            gallery_columns: 3,
             selected_slugs: HashSet::new(),
             query: String::new(),
             offset: 0,
@@ -267,7 +269,7 @@ fn slint_image(src: &str) -> slint::Image {
     slint::Image::load_from_path(std::path::Path::new(p)).unwrap_or_default()
 }
 
-fn card_rows(cards: &[GalleryCard], type_index: i32) -> Vec<GalleryRow> {
+fn card_rows(cards: &[GalleryCard], type_index: i32, columns: i32) -> Vec<GalleryRow> {
     let wanted = match type_index {
         1 => Some("Haushalt"),
         2 => Some("Grundstück"),
@@ -275,16 +277,17 @@ fn card_rows(cards: &[GalleryCard], type_index: i32) -> Vec<GalleryRow> {
         4 => Some("Objekt"),
         _ => None,
     };
+    let cols = columns.clamp(2, 6) as usize;
     let filtered: Vec<GalleryCard> = cards
         .iter()
         .filter(|c| wanted.map(|w| c.kind.as_str() == w).unwrap_or(true))
         .cloned()
         .collect();
     filtered
-        .chunks(3)
+        .chunks(cols)
         .map(|chunk| {
             let mut items: Vec<GalleryCard> = chunk.to_vec();
-            while items.len() < 3 {
+            while items.len() < cols {
                 items.push(GalleryCard {
                     slug: "".into(),
                     title: "".into(),
@@ -305,7 +308,7 @@ fn card_rows(cards: &[GalleryCard], type_index: i32) -> Vec<GalleryRow> {
 }
 
 fn refresh_cards(ui: &App, st: &State) {
-    let rows = card_rows(&st.cards, st.type_index);
+    let rows = card_rows(&st.cards, st.type_index, st.gallery_columns);
     ui.set_cards_rows(ModelRc::new(VecModel::from(rows)));
     ui.set_gallery_selected_count(
         st.cards
@@ -336,7 +339,6 @@ fn update_card_image(ui: &App, key: &str, img: &slint::Image) {
         }
     }
 }
-
 /// Aktualisiert genau ein Store-Produkt im bestehenden Modell (statt aller
 /// Produkte), sobald sein Bild fertig geladen ist.
 fn update_store_image(ui: &App, url: &str, img: &slint::Image) {
@@ -1341,6 +1343,9 @@ fn refresh_mods_ui(ui: &App, st: &mut State, note: &str) {
     };
     ui.set_mods_status(status.into());
     let q = st.mods_query.to_lowercase();
+    let first_seen = sims4cm_tray::Library::open(&st.paths.library_db, st.paths.data_dir.clone())
+        .map(|l| l.mod_first_seen())
+        .unwrap_or_default();
     let items: Vec<ModItem> = scan
         .entries
         .iter()
@@ -1370,7 +1375,17 @@ fn refresh_mods_ui(ui: &App, st: &mut State, note: &str) {
                 },
                 kind: mod_kind_label(&e.kind).into(),
                 size: fmt_size(e.size).into(),
-                meta: fmt_when(e.modified).into(),
+                meta: first_seen
+                    .get(&e.path.to_string_lossy().to_string())
+                    .map(|ts| {
+                        format!(
+                            "zuerst gesehen {} · geändert {}",
+                            fmt_when(Some(*ts)),
+                            fmt_when(e.modified)
+                        )
+                    })
+                    .unwrap_or_else(|| fmt_when(e.modified))
+                    .into(),
                 state: state.into(),
                 issues: e.issues.join(" · ").into(),
                 toggle_label: if e.enabled { "Deaktivieren" } else { "Aktivieren" }.into(),
@@ -1380,6 +1395,19 @@ fn refresh_mods_ui(ui: &App, st: &mut State, note: &str) {
         })
         .collect();
     ui.set_mod_items(ModelRc::new(VecModel::from(items)));
+}
+
+fn log_correlation_hint(paths: &AppPaths, modified: Option<i64>) -> String {
+    let ts = modified.unwrap_or_else(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0)
+    });
+    let Ok(lib) = sims4cm_tray::Library::open(&paths.library_db, paths.data_dir.clone()) else {
+        return String::new();
+    };
+    lib.correlation_hints(ts)
 }
 
 fn refresh_logs_ui(ui: &App, st: &mut State) {
@@ -1421,6 +1449,7 @@ fn refresh_logs_ui(ui: &App, st: &mut State) {
             summary: l.summary.clone().into(),
             suspected: l.suspected_mods.join(", ").into(),
             missing: l.not_installed.join(", ").into(),
+            correlation: log_correlation_hint(&st.paths, l.modified).into(),
             details: l.details.join("\n").into(),
         })
         .collect();
@@ -1439,6 +1468,14 @@ fn action_label(a: &str) -> String {
         "delete" => "Gelöscht".into(),
         "backup" => "Sicherung".into(),
         "import" => "Importiert".into(),
+        "mod_seen" => "Mod erstmals gesehen".into(),
+        "mod_found" => "Mod wieder gefunden".into(),
+        "mod_enabled" => "Mod aktiviert".into(),
+        "mod_disabled" => "Mod deaktiviert".into(),
+        "mod_changed" => "Mod geändert".into(),
+        "mod_removed" => "Mod entfernt".into(),
+        "error" => "Spiel-Fehler".into(),
+        "pack_install" => "Pack installiert".into(),
         other => other.to_string(),
     }
 }
@@ -1779,6 +1816,21 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
             do_search(&ui, &mut s, false);
         });
     }
+    {
+        let w = ui.as_weak();
+        let st = st.clone();
+        ui.on_width_changed(move |width| {
+            let cols = if width >= 1600 { 5 } else if width >= 1250 { 4 } else { 3 };
+            let mut s = st.borrow_mut();
+            if s.gallery_columns != cols {
+                s.gallery_columns = cols;
+                if let Some(ui) = w.upgrade() {
+                    refresh_cards(&ui, &s);
+                }
+            }
+        });
+    }
+
     {
         let w = ui.as_weak();
         let st = st.clone();
@@ -3070,6 +3122,7 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                     details.push("\nErwähnte Dateien:\n".to_string());
                     details.extend(l.referenced_files.iter().cloned());
                 }
+                ui.set_log_detail_correlation(log_correlation_hint(&s.paths, l.modified).into());
                 ui.set_log_detail_details(details.join("\n").into());
                 ui.set_show_log_detail(true);
             }
