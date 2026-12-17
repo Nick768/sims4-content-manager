@@ -1,30 +1,86 @@
-# Sims 4 Content Manager – Fachkonzept & Prototyp
+# Sims 4 Content Manager
 
-Öffentliches Repo: https://github.com/Nick768/sims4-content-manager
+Portable Windows-Anwendung (GUI + CLI) zum Suchen, Herunterladen und Verwalten von
+Sims-4-Galerie-Inhalten als Tray-Dateien – ohne EA App und ohne Galerie-Login.
+Lots, Haushalte und Räume werden aus Galerie-Metadaten und den EA-Payloads
+clientseitig als Tray-Dateien rekonstruiert.
 
-Dieses Repo enthält den funktionierenden CLI-Prototypen zum Herunterladen von
-Galerie-Inhalten (Lots, Haushalte, Räume) als Sims-4-Tray-Dateien und das
-Fachkonzept für das portable Windows-Programm.
-
-- **[Fachkonzept](docs/FACHKONZEPT.md)** – Zielbild, Anforderungen, Architektur (Rust),
-  UI, Store/Pack-Unlocker, Fehler-/Drift-Erkennung, Teststrategie, Roadmap.
+- **[Fachkonzept](docs/FACHKONZEPT.md)** – Zielbild, Anforderungen, Architektur, UI,
+  Store/Pack-Unterstützung, Fehler-/Drift-Erkennung, Teststrategie.
 - **[reference/](reference/)** – JS-Prototyp (`download.mjs`) und Protobuf-Schema
   (`bundle.min.json`) als Referenz/Orakel für die Rust-Portierung.
+- **[spike/](spike/)** – UI-Spike (Slint vs. egui) mit Messwerten; Entscheidung: Slint.
 
-## Prototyp benutzen
+## Funktionen
 
-```bash
-cd reference
-node download.mjs --search "Christmas Train" --creator BunnyKarli
-node download.mjs --slug "ARZh7dhuQVWca0c6gcf2UQ==" --out ./out   # --folder = entpackt
+- **Galerie durchsuchen** (`drop-api.ea.com`): Suchbegriff, Typ, Sortierung, Pack-Filter,
+  Hashtag/Ersteller, Galerie-Link einfügen.
+- **Installieren**: Einzel-Download oder Stapel; Tray-Dateien bitgleich zur Referenz,
+  inklusive Vorschau-Thumbnail, Paket-Warnung bei fehlenden Erweiterungen und
+  Installationshistorie.
+- **Meine Sachen**: eine Liste aller Tray-Inhalte (auch fremde, gekennzeichnet),
+  Suche/Filter, Löschen in den Papierkorb (oder endgültig), Mehrfachauswahl.
+- **Backup & Restore**: ZIP-Export (alles oder Auswahl) und ZIP-/Ordner-Import.
+- **Prüfung**: defekte Einträge finden, Duplikate/verwaiste Dateien erkennen,
+  Verlauf anzeigen/exportieren.
+- **Store**: Pack-Katalog und Pack-Status (EP/GP/SP/Kits), experimenteller
+  Pack-Download per Manifest (`data/packs/<CODE>.json`) mit Backup.
+- **Spielversion**: erkennt Installation und liest die Version aus der Spiel-Binary
+  (Anzeige, keine Blockade). Fehlt das Spiel, läuft der Galerie-Modus vollständig.
+- **Selbstdiagnose**: `--selftest` prüft alle EA-Schnittstellen (Canary/Drift-Erkennung).
+- **Update-Hinweis**: stiller Check gegen GitHub Releases, Button in den Einstellungen.
+
+## Benutzung (Windows)
+
+Die Release-EXE ist portabel (keine Runtime, kein WebView, Software-Rendering).
+
+1. `Sims4ContentManager.exe` starten.
+2. In der Galerie suchen oder einen Galerie-Link einfügen und „Herunterladen“ klicken.
+3. In Sims 4: Galerie → Meine Bibliothek.
+
+Tray-Pfad: `Dokumente\Electronic Arts\The Sims 4\Tray` (wird automatisch erkannt,
+inkl. OneDrive/Deutsch; in den Einstellungen änderbar).
+
+## CLI
+
+`sims4cm.exe` bietet dieselben Kernfunktionen für Skripte/Diagnose:
+
+```text
+sims4cm.exe search "Weihnachten" --locale de
+sims4cm.exe download "<Link oder Slug>"
+sims4cm.exe list
+sims4cm.exe delete <key> [--permanent]
+sims4cm.exe backup --out backup.zip [keys...]
+sims4cm.exe import-zip backup.zip
+sims4cm.exe validate <key>
+sims4cm.exe duplicates
+sims4cm.exe history
+sims4cm.exe game
+sims4cm.exe store
+sims4cm.exe store --json
+sims4cm.exe pack-install EP01 --manifest EP01.json
+sims4cm.exe doctor
+sims4cm.exe --selftest --json
 ```
 
-Installation im Spiel: Dateien/ZIP-Inhalt nach `Dokumente\Electronic Arts\The Sims 4\Tray`.
-Danach im Spiel: Galerie → Meine Bibliothek.
+Globale Optionen: `--tray-dir`, `--json`, `--locale`, `--selftest`.
+
+## Bauen
+
+Voraussetzungen: Rust (stable), für den Windows-Cross-Build mingw-w64
+(z. B. `nix develop` im Repo).
+
+```bash
+cargo test --workspace
+cargo build --release --target x86_64-pc-windows-gnu -p sims4cm-ui -p sims4cm-cli
+```
+
+Release-Profile: `opt-level = "z"`, LTO, `strip` → UI-EXE ca. 12 MB,
+CLI ca. 4 MB, ZIP ca. 8 MB.
 
 ## Reverse-engineerte Endpunkte (Stand 12/2026)
 
-- Suche: `GET https://drop-api.ea.com/ugx/the-sims-4/list-items?locale=en&search=<q>`
+- Suche: `GET https://drop-api.ea.com/ugx/the-sims-4/list-items?locale=de&search=<q>`
 - Filter: `GET https://drop-api.ea.com/ugx/the-sims-4/filters?locale=de`
 - Detail: `GET https://drop-api.ea.com/ugx/the-sims-4/item/{urlenc(slug)}`
 - Tray-Metadaten: `GET https://thesims-api.ea.com/api/gallery/v1/sims/{urlenc(slug)}`
@@ -32,3 +88,14 @@ Danach im Spiel: Galerie → Meine Bibliothek.
 - Thumbnails: `https://athena.thesims.com/v2/images/{type-1}/{folder}/{GUID}/{NN}.jpg`
 
 Details, Formate und Regeln: siehe `docs/FACHKONZEPT.md` §6 und `reference/download.mjs`.
+
+## Hinweis / Disclaimer
+
+Dieses Projekt ist ein inoffizielles Fan-/Reverse-Engineering-Werkzeug und steht in
+keiner Verbindung zu Electronic Arts oder Maxis. „The Sims 4“ ist eine Marke von
+Electronic Arts. Nutzung auf eigene Verantwortung; keine Gewähr für Kompatibilität
+mit Spiel-Updates oder lokale Spielinstallationen. Nicht-kommerziell, persönliche Nutzung.
+
+## Lizenz
+
+MIT – siehe [LICENSE](LICENSE).

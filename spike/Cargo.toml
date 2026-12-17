@@ -1,0 +1,27 @@
+[package]
+name = "ui-spike"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+slint = { version = "1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-2"] }
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "wgpu", "default_fonts"] }
+egui = "0.38.1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[build-dependencies]
+slint-build = "1.19.1"
+
+[[bin]]
+name = "spike-slint"
+path = "src/bin/slint_app.rs"
+
+[[bin]]
+name = "spike-egui-glow"
+path = "src/bin/egui_glow.rs"
+
+[[bin]]
+name = "spike-egui-wgpu"
+path = "src/bin/egui_wgpu.rs"

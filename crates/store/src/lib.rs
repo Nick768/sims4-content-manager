@@ -1,1 +1,619 @@
+//! Store-Katalog, Pack-Status, Update-Check und experimenteller Pack-Download.
 
+use serde::{Deserialize, Serialize};
+use sims4cm_core::endpoints::Endpoints;
+use sims4cm_core::error::{AppError, ErrorCode};
+use sims4cm_core::game::pack_dir;
+use sims4cm_core::http::HttpClient;
+use sims4cm_gallery::client::GalleryClient;
+use sims4cm_gallery::models::GalleryPackInfo;
+use std::collections::HashSet;
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoreProduct {
+    pub slug: String,
+    pub title: String,
+    pub price: Option<String>,
+    pub is_free: bool,
+    pub image_url: Option<String>,
+    pub pack_code: Option<String>,
+    pub store_url: String,
+    pub installed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub version: String,
+    pub url: String,
+    pub notes: String,
+    pub published_at: Option<String>,
+    pub is_newer: bool,
+}
+
+pub fn pack_kind(pack_type: &str) -> &'static str {
+    match pack_type.to_ascii_uppercase().as_str() {
+        "EP" => "Erweiterungspack",
+        "GP" => "Gameplay-Pack",
+        "SP" => "Accessoires-Pack",
+        "KIT" | "FP" => "Kit",
+        "FREE" => "Kostenlos",
+        _ => "Pack",
+    }
+}
+
+/// Lädt den Pack-Katalog über die Galerie-Filterliste (Codes + Namen).
+pub fn fetch_pack_catalog(http: &HttpClient, locale: &str) -> Result<Vec<GalleryPackInfo>, AppError> {
+    let client = GalleryClient::new(http);
+    Ok(client.filters(locale)?.packs)
+}
+
+/// Lädt die Store-Seite und liest die eingebetteten Produktdaten (Best-Effort).
+pub fn fetch_store_products(
+    http: &HttpClient,
+    locale: &str,
+    installed_codes: &HashSet<String>,
+) -> Result<Vec<StoreProduct>, AppError> {
+    let filters = fetch_pack_catalog(http, locale).unwrap_or_default();
+    let code_by_name: Vec<(String, String)> = filters
+        .iter()
+        .map(|p| (normalize_name(&p.display_name), p.pack_code.clone()))
+        .collect();
+
+    let store_url = "https://www.ea.com/games/the-sims/the-sims-4/store/categories/all-packs";
+    let resp = http.get_with_headers(
+        store_url,
+        Some("text/html"),
+        &[("Accept-Language", "de-DE,de;q=0.9,en;q=0.8")],
+    )?;
+    let html = String::from_utf8_lossy(&resp.body);
+    let unescaped = html.replace("\\\"", "\"");
+    let mut products = Vec::new();
+    let mut seen = HashSet::new();
+
+    // Produktblöcke: "baseItem":{... "slug":"...","title":"...", ... "keyArt":{... "path":"..."}} ... "isFree":true/false
+    for chunk in unescaped.split("\"baseItem\":{").skip(1) {
+        let block = &chunk[..chunk.len().min(6000)];
+        let slug = match extract_json_string(block, "\"slug\":\"") {
+            Some(s) if !s.is_empty() && !matches!(s.as_str(), "the-sims-4") => s,
+            _ => continue,
+        };
+        if !seen.insert(slug.clone()) {
+            continue;
+        }
+        let title = extract_json_string(block, "\"title\":\"")
+            .map(|s| unescape_json(&s))
+            .unwrap_or_else(|| slug.clone());
+        if !title.to_lowercase().contains("sims") {
+            continue;
+        }
+        let image_url = extract_json_string(block, "\"path\":\"")
+            .filter(|u| u.starts_with("http"))
+            .map(|s| unescape_json(&s));
+        let is_free = block.contains("\"isFree\":true");
+        let price = extract_json_string(block, "\"displayPrice\":\"")
+            .map(|s| unescape_json(&s))
+            .map(|p| p.replace("\\u00a0", " "));
+        let norm = normalize_name(&title);
+        let pack_code = code_by_name
+            .iter()
+            .find(|(n, _)| n == &norm || norm.contains(n) || n.contains(&norm))
+            .map(|(_, c)| c.clone());
+        let installed = pack_code
+            .as_ref()
+            .map(|c| installed_codes.contains(c))
+            .unwrap_or(false);
+        products.push(StoreProduct {
+            store_url: format!(
+                "https://www.ea.com/games/the-sims/the-sims-4/store/packs/{}",
+                slug
+            ),
+            slug,
+            title,
+            price,
+            is_free,
+            image_url,
+            pack_code,
+            installed,
+        });
+        if products.len() >= 300 {
+            break;
+        }
+    }
+    if products.is_empty() {
+        // Fallback: Pack-Katalog aus den Galerie-Filtern.
+        for p in filters {
+            let installed = installed_codes.contains(&p.pack_code);
+            let slug = p.pack_code.to_lowercase();
+            products.push(StoreProduct {
+                store_url: format!(
+                    "https://www.ea.com/games/the-sims/the-sims-4/store/packs/{}",
+                    slug
+                ),
+                slug,
+                title: p.display_name,
+                price: None,
+                is_free: p.pack_type.eq_ignore_ascii_case("FREE"),
+                image_url: None,
+                pack_code: Some(p.pack_code),
+                installed,
+            });
+        }
+    }
+    Ok(products)
+}
+
+fn normalize_name(s: &str) -> String {
+    let s = s
+        .to_lowercase()
+        .replace("the sims™ 4", "")
+        .replace("the sims 4", "")
+        .replace("the sims", "")
+        .replace('™', "")
+        .replace('®', "");
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect::<String>()
+}
+
+fn extract_json_string(s: &str, key: &str) -> Option<String> {
+    let start = s.find(key)? + key.len();
+    let rest = &s[start..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
+fn unescape_json(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('"') => out.push('"'),
+                Some('\\') => out.push('\\'),
+                Some('u') => {
+                    let hex: String = chars.by_ref().take(4).collect();
+                    if let Ok(v) = u32::from_str_radix(&hex, 16) {
+                        if let Some(c) = char::from_u32(v) {
+                            out.push(c);
+                        }
+                    }
+                }
+                Some(other) => out.push(other),
+                None => {}
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Prüft GitHub Releases (still, 1x/Tag oder manuell).
+pub fn check_update(http: &HttpClient, current_version: &str) -> Result<UpdateInfo, AppError> {
+    let resp = match http.get_with_headers(
+        &http.endpoints.update_url,
+        Some("application/json"),
+        &[("Accept", "application/vnd.github+json")],
+    ) {
+        Ok(r) => r,
+        Err(e) if e.context.get("http_status").and_then(|v| v.as_u64()) == Some(404) => {
+            // Noch kein Release veröffentlicht – kein Fehler.
+            return Ok(UpdateInfo {
+                is_newer: false,
+                version: current_version.to_string(),
+                url: "https://github.com/Nick768/sims4-content-manager/releases".into(),
+                notes: String::new(),
+                published_at: None,
+            });
+        }
+        Err(e) => return Err(e),
+    };
+    let json: serde_json::Value = serde_json::from_slice(&resp.body).map_err(|e| {
+        AppError::new(
+            ErrorCode::Update,
+            "Die Update-Antwort war unerwartet",
+            "Versuche es später nochmal.",
+            format!("Update-JSON: {e}"),
+        )
+        .with_context("url", http.endpoints.update_url.clone())
+    })?;
+    let version = json
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim_start_matches('v')
+        .to_string();
+    if version.is_empty() {
+        return Err(AppError::new(
+            ErrorCode::Update,
+            "Die Update-Antwort enthielt keine Version",
+            "Versuche es später nochmal.",
+            "GitHub-Antwort ohne tag_name",
+        ));
+    }
+    let url = json
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("https://github.com/Nick768/sims4-content-manager/releases")
+        .to_string();
+    let notes = json
+        .get("body")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let published_at = json
+        .get("published_at")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    Ok(UpdateInfo {
+        is_newer: version_is_newer(&version, current_version),
+        version,
+        url,
+        notes,
+        published_at,
+    })
+}
+
+fn parse_semver(v: &str) -> (u32, u32, u32) {
+    let mut it = v.trim().trim_start_matches('v').split('.');
+    let a = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+    let b = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+    let c = it
+        .next()
+        .and_then(|x| x.split('-').next())
+        .and_then(|x| x.parse().ok())
+        .unwrap_or(0);
+    (a, b, c)
+}
+
+pub fn version_is_newer(candidate: &str, current: &str) -> bool {
+    parse_semver(candidate) > parse_semver(current)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PackManifest {
+    pub code: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub version: String,
+    pub files: Vec<PackManifestFile>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PackManifestFile {
+    pub url: String,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub sha256: Option<String>,
+    #[serde(default)]
+    pub size: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PackInstallReport {
+    pub code: String,
+    pub files: usize,
+    pub bytes: u64,
+    pub backup_zip: Option<String>,
+    pub dest: String,
+}
+
+/// Experimenteller Pack-Download: lädt ein Manifest (`data/packs/<CODE>.json` oder URL-Template)
+/// und installiert die Dateien nach `<Game>/EP01` usw., mit Backup des vorhandenen Ordners.
+pub fn install_pack_from_manifest(
+    http: &HttpClient,
+    data_dir: &Path,
+    game_dir: &Path,
+    code: &str,
+    manifest_override: Option<&Path>,
+) -> Result<PackInstallReport, AppError> {
+    let code_upper = code.trim().to_ascii_uppercase();
+    let (manifest, manifest_src) = load_pack_manifest(http, data_dir, &code_upper, manifest_override)?;
+    if !manifest.code.eq_ignore_ascii_case(&code_upper) {
+        return Err(AppError::new(
+            ErrorCode::Pack,
+            "Das Pack-Manifest passt nicht zum Pack",
+            "Prüfe die Manifest-Datei.",
+            format!("Manifest-Code {} statt {code_upper}", manifest.code),
+        ));
+    }
+    let dest = pack_dir(game_dir, &code_upper);
+    let backup_zip = if dest.exists() {
+        let backup_dir = data_dir.join("backups");
+        let _ = fs::create_dir_all(&backup_dir);
+        let zip_path = backup_dir.join(format!(
+            "pack-{}-{}.zip",
+            code_upper,
+            now_secs()
+        ));
+        zip_dir(&dest, &zip_path).map_err(|e| {
+            AppError::new(
+                ErrorCode::FsTray,
+                "Das Backup des Pack-Ordners ist fehlgeschlagen",
+                "Prüfe den Schreibzugriff und den freien Speicherplatz.",
+                format!("ZIP {}: {e}", zip_path.display()),
+            )
+        })?;
+        Some(zip_path.to_string_lossy().to_string())
+    } else {
+        None
+    };
+
+    let mut report = PackInstallReport {
+        code: code_upper.clone(),
+        files: 0,
+        bytes: 0,
+        backup_zip,
+        dest: dest.to_string_lossy().to_string(),
+    };
+
+    for (idx, f) in manifest.files.iter().enumerate() {
+        let url = resolve_manifest_url(&manifest_src, &f.url);
+        let bytes = if url.starts_with("http://") || url.starts_with("https://") {
+            http.get(&url)?.body
+        } else {
+            fs::read(url.trim_start_matches("file://")).map_err(|e| {
+                AppError::new(
+                    ErrorCode::Pack,
+                    "Die Pack-Datei konnte nicht gelesen werden",
+                    "Prüfe die Manifest-Datei und den Pfad.",
+                    format!("{url}: {e}"),
+                )
+            })?
+        };
+        if let Some(expect) = &f.sha256 {
+            let got = sha256_hex(&bytes);
+            if !got.eq_ignore_ascii_case(expect) {
+                return Err(AppError::new(
+                    ErrorCode::Pack,
+                    "Die Pack-Datei ist beschädigt",
+                    "Versuche den Download erneut oder wähle ein anderes Manifest.",
+                    format!("SHA256 {url}: erwartet {expect}, erhalten {got}"),
+                ));
+            }
+        }
+        if let Some(size) = f.size {
+            if bytes.len() as u64 != size {
+                return Err(AppError::new(
+                    ErrorCode::Pack,
+                    "Die Pack-Datei hat die falsche Größe",
+                    "Versuche den Download erneut.",
+                    format!("{url}: erwartet {size}, erhalten {}", bytes.len()),
+                ));
+            }
+        }
+        let rel = if f.path.trim().is_empty() {
+            PathBuf::from(format!("{code_upper}_{idx}.package"))
+        } else {
+            PathBuf::from(f.path.trim_start_matches('/'))
+        };
+        if rel.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+            return Err(AppError::new(
+                ErrorCode::Pack,
+                "Das Pack-Manifest enthält einen ungültigen Pfad",
+                "Prüfe die Manifest-Datei.",
+                format!("Pfad-Traversal: {}", rel.display()),
+            ));
+        }
+        let target = dest.join(&rel);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| {
+                AppError::new(
+                    ErrorCode::FsTray,
+                    "Der Pack-Ordner konnte nicht angelegt werden",
+                    "Prüfe Schreibrechte und freien Speicher.",
+                    format!("{}: {e}", parent.display()),
+                )
+            })?;
+        }
+        fs::write(&target, &bytes).map_err(|e| {
+            AppError::new(
+                ErrorCode::FsTray,
+                "Die Pack-Datei konnte nicht geschrieben werden",
+                "Prüfe Schreibrechte, freien Speicher und ob das Spiel läuft.",
+                format!("{}: {e}", target.display()),
+            )
+        })?;
+        report.files += 1;
+        report.bytes += bytes.len() as u64;
+    }
+    Ok(report)
+}
+
+fn resolve_manifest_url(src: &str, url: &str) -> String {
+    if url.starts_with("http://") || url.starts_with("https://") {
+        return url.to_string();
+    }
+    if src.starts_with("http://") || src.starts_with("https://") {
+        if let Some(pos) = src.rfind('/') {
+            return format!("{}/{}", &src[..pos], url.trim_start_matches('/'));
+        }
+    }
+    url.to_string()
+}
+
+fn load_pack_manifest(
+    http: &HttpClient,
+    data_dir: &Path,
+    code: &str,
+    override_path: Option<&Path>,
+) -> Result<(PackManifest, String), AppError> {
+    let mut candidates: Vec<String> = Vec::new();
+    if let Some(p) = override_path {
+        candidates.push(p.to_string_lossy().to_string());
+    }
+    candidates.push(
+        data_dir
+            .join("packs")
+            .join(format!("{code}.json"))
+            .to_string_lossy()
+            .to_string(),
+    );
+    candidates.push(format!(
+        "https://raw.githubusercontent.com/Nick768/sims4-content-manager/main/data/packs/{code}.json"
+    ));
+    let mut last_err = None;
+    for src in candidates {
+        let parsed = if src.starts_with("http://") || src.starts_with("https://") {
+            http.get(&src)
+                .ok()
+                .and_then(|r| serde_json::from_slice::<PackManifest>(&r.body).ok())
+        } else {
+            fs::read(&src)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<PackManifest>(&b).ok())
+        };
+        if let Some(m) = parsed {
+            return Ok((m, src));
+        }
+        last_err = Some(src);
+    }
+    Err(AppError::new(
+        ErrorCode::Pack,
+        "Für dieses Pack wurde kein Manifest gefunden",
+        "Lege data/packs/<CODE>.json an oder prüfe die Internetverbindung.",
+        format!("Kein gültiges Manifest: {:?}", last_err),
+    ))
+}
+
+fn zip_dir(src: &Path, out: &Path) -> std::io::Result<()> {
+    let file = fs::File::create(out)?;
+    let mut zip = zip::ZipWriter::new(file);
+    let opts: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    fn walk(
+        dir: &Path,
+        base: &Path,
+        zip: &mut zip::ZipWriter<fs::File>,
+        opts: zip::write::SimpleFileOptions,
+    ) -> std::io::Result<()> {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            let rel = path.strip_prefix(base).unwrap_or(&path);
+            if path.is_dir() {
+                zip.add_directory(rel.to_string_lossy(), opts)?;
+                walk(&path, base, zip, opts)?;
+            } else {
+                zip.start_file(rel.to_string_lossy(), opts)?;
+                let mut f = fs::File::open(&path)?;
+                let mut buf = Vec::new();
+                f.read_to_end(&mut buf)?;
+                zip.write_all(&buf)?;
+            }
+        }
+        Ok(())
+    }
+    walk(src, src, &mut zip, opts)?;
+    zip.finish()?;
+    Ok(())
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(bytes);
+    hex::encode(h.finalize())
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Öffnet eine URL im Standardbrowser.
+pub fn open_url(url: &str) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn()?;
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(url).spawn()?;
+        Ok(())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open").arg(url).spawn()?;
+        Ok(())
+    }
+}
+
+/// Öffnet einen Ordner im Dateimanager.
+pub fn open_folder(path: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer").arg(path).spawn()?;
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(path).spawn()?;
+        Ok(())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open").arg(path).spawn()?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_comparison() {
+        assert!(version_is_newer("1.2.0", "1.1.9"));
+        assert!(!version_is_newer("1.2.0", "1.2.0"));
+        assert!(!version_is_newer("1.1.9", "1.2.0"));
+        assert!(version_is_newer("v2.0.0", "v1.9.9"));
+    }
+
+    #[test]
+    fn name_normalization_matches_pack() {
+        assert_eq!(normalize_name("The Sims™ 4 Get to Work"), "gettowork");
+        assert_eq!(pack_kind("ep"), "Erweiterungspack");
+    }
+
+    #[test]
+    fn manifest_install_writes_files_and_backup() {
+        let dir = std::env::temp_dir().join(format!("sims4cm-store-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let game = dir.join("game");
+        let data = dir.join("data");
+        let dest = pack_dir(&game, "EP99");
+        fs::create_dir_all(&dest).unwrap();
+        fs::write(dest.join("old.package"), b"old").unwrap();
+        let src = dir.join("payload.package");
+        fs::write(&src, b"newpackdata").unwrap();
+        let manifest = serde_json::json!({
+            "code": "EP99", "name": "Test", "files": [{
+                "url": src.to_string_lossy(), "path": "Test.package", "sha256": sha256_hex(b"newpackdata")
+            }]
+        });
+        fs::create_dir_all(data.join("packs")).unwrap();
+        fs::write(data.join("packs").join("EP99.json"), manifest.to_string()).unwrap();
+        let http = HttpClient::new(Endpoints::default());
+        let rep = install_pack_from_manifest(&http, &data, &game, "EP99", None).unwrap();
+        assert_eq!(rep.files, 1);
+        assert!(rep.backup_zip.is_some());
+        assert_eq!(fs::read(dest.join("Test.package")).unwrap(), b"newpackdata");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

@@ -258,23 +258,21 @@ keine WebView-Abhängigkeit, speichersicher, sehr gute Test-/Fehlerkultur (typis
 | C#/.NET 8 WPF self-contained | 70–100 MB | keine Runtime, aber groß | verworfen (Platz) |
 | Electron portable | 150–250 MB | Node/Chromium eingebettet | verworfen (Platz) |
 
-**UI-Framework:** Slint (deklarative `.slint`-Dateien, Software-Renderer, große Schriften,
-Bilder, Fortschrittsbalken). Schrift mit vollständigem deutschen Zeichensatz (Umlaute, ß)
-einbetten. Falls Slint für Kartenlisten/Scroll-Performance nicht reicht: egui mit wgpu
-(WARP-Fallback) evaluieren.
+**UI-Framework (entschieden):** Slint (deklarative `.slint`-Dateien, Software-Renderer,
+große Schriften, Bilder, Fortschrittsbalken). Auf der VM ohne GPU-Treiber verifiziert;
+„Meine Sachen“/Galerie nutzen kompakte, zweizeilige Toolbars gegen abgeschnittene Labels.
 
 **Crates (Größenbudget beachten):**
 - HTTP: `reqwest` + `rustls` (kein OpenSSL; Wurzelzertifikate eingebettet) oder `ureq` (kleiner)
-- Protobuf: `prost` (Schema aus `bundle.min.json` als `.proto` generiert; `protoc` im Build)
+- Protobuf: eigener schlanker Codec (`crates/gallery/src/protobuf.rs`) + Schema-Walker aus `bundle.min.json`; kein `prost`/`protoc` nötig (kleinere Binary, keine Build-Abhängigkeit).
 - Bilder: `image` (JPEG dekodieren/skalieren/zuschneiden; ggf. `zune-jpeg`/`jpeg-encoder` für kleinere Binary)
 - ZIP: `zip`; DB: `rusqlite` (bundled) **oder** JSON-Dateien (kleiner, einfacher) – Entscheidung im Spike
 - Fehler: `thiserror` (Bibliothek) + eigenes Diagnose-Modell; CLI: `clap`
 - Keine schweren Async-Runtimes nötig; Tokio nur falls reqwest es erzwingt (sonst `ureq` + Thread-Pool)
 - **DB: `rusqlite` (bundled)** – beschlossen (m00360); Schema-Migrationen von Anfang an.
-- **UI-Entscheidung offen (m00360): Spike in P0** – Slint vs. egui werden kurz gegeneinander
-  getestet (Start auf der VM ohne GPU-Treiber, Darstellung einer 50-Karten-Liste mit Bildern,
-  Scroll-Performance, EXE-Größe, Umlaute/Schriftgrößen, Aufwand für Karten-Layout). Danach
-  Entscheidung mit Messwerten; Slint ist Favorit wegen Software-Renderer, egui wegen UI-Flexibilität.
+- **UI-Entscheidung (2026-12-17): Slint** – P0-Spike auf der VM: Software-Renderer startet
+  ohne GPU-Treiber, 24 Karten mit Bildern flüssig, Release-UI-EXE 12,1 MB (ZIP mit CLI 8,4 MB).
+  egui (glow/wgpu) wurde nicht gewählt; Details in §15.3.
 
 **Paketierung:**
 - `Sims4Tray.exe` (statisch gelinkt bzw. `+crt-static`, `x86_64-pc-windows-msvc`; eine Datei).
@@ -599,7 +597,7 @@ Windows 10 19044, User `Nico`, kein Spiel installiert).
 |---|---|
 | Produktname | **Sims 4 Content Manager** |
 | Sprache/Stack | Rust; crate-basierte Architektur; Protobuf via `prost` |
-| UI-Framework | **Spike in P0** (Slint vs. egui), Entscheidung nach Messwerten auf der VM |
+| UI-Framework | **Slint** (Software-Renderer) – Entscheidung nach P0-Spike auf der VM, siehe §15.3 |
 | Persistenz | **SQLite** (`rusqlite` bundled) mit Migrationen |
 | Löschen | Standard **Papierkorb**; endgültig optional in Einstellungen |
 | Fremde Tray-Dateien | **Alle in einer Liste**, fremde sichtbar gekennzeichnet |
@@ -611,11 +609,31 @@ Windows 10 19044, User `Nico`, kein Spiel installiert).
 
 ### 15.2 Offen
 
-1. **UI-Framework** (Slint vs. egui): Entscheidung im P0-Spike (Start ohne GPU-Treiber auf VM, 50-Karten-Liste mit Bildern, Scroll-Performance, EXE-Größe).
-2. **Pack-Quellen/Manifeste für P3** (Recherche-Spike): konkrete CDN-/Manifest-URLs und Verhalten des lokale Spielinstallations.
-3. **Kostenlose Store-Inhalte**: genaue URLs/Formate der Einzelobjekte (Recherche-Spike in P2).
-4. **Rechtliches**: Disclaimer-Text und GPL-/MIT-Lizenzwahl für das Repo.
-5. **In-Game-Verifikation**: finaler Test der Tray-Dateien auf dem Spiel-PC des Nutzers (Kompatibilität mit lokalen Spielinstallationen).
+1. **In-Game-Verifikation**: finaler Test der Tray-Dateien auf dem Spiel-PC des Nutzers (Kompatibilität mit lokalen Spielinstallationen) – auf der Test-VM ohne Spiel nicht möglich.
+2. **Kostenpflichtige Pack-Manifeste**: Parser/Downloader sind implementiert und getestet; konkrete CDN-Manifeste pro Pack müssen bei Bedarf in `data/packs/<CODE>.json` (oder per Manifest-URL) gepflegt werden.
+3. **Kostenlose Store-Einzelobjekte**: aktuell nur als Katalog/Store-Link, noch kein Einzelobjekt-Download.
+
+### 15.3 Umsetzungsentscheidungen (autonome Umsetzung 2026-12-17)
+
+| Thema | Entscheidung / Begründung |
+|---|---|
+| UI-Framework | **Slint** mit `renderer-software`, `backend-winit`, `compat-1-2`. Auf der Windows-10-VM ohne GPU-Treiber gestartet, 24 Karten mit Thumbnails performant, Release-UI-EXE 12,1 MB; egui-Spike (glow/wgpu) war auf der VM nicht robuster. |
+| UI-Aufbau | Eine Hauptseite mit vier Tabs (Galerie, Meine Sachen, Store, Einstellungen), große Schriften/Buttons, Karten mit sichtbarem Vorschaubild. Toolbar in „Meine Sachen“ zweizeilig, damit Labels nicht abgeschnitten werden. Modals schließen per Klick auf den Hintergrund; „Schließen“-Buttons statt nicht darstellbarer `✕`-Glyphe. |
+| Detail-Modal | Bilder werden asynchron über den Bild-Cache geladen und einzeln in `detail-image1..3` gesetzt; Beschreibung, Packs und Paket-Warnung sind scrollbar. |
+| Persistenz | SQLite (`rusqlite`, bundled) in `data/library.db` mit automatischen Migrationen; Historie/Aktionen in derselben DB. |
+| Paketverwaltung | Alle Tray-Dateien (auch fremde) in einer Liste; fremde Einträge mit Badge „Spiel“ gekennzeichnet. Papierkorb als Standard, endgültig optional. |
+| Backup/Restore | ZIP mit Manifest; Import aus ZIP oder Ordner, optional überschreiben. |
+| Pack-Downloader | Experimentell per Manifest (`data/packs/<CODE>.json`, URL-Template oder `--manifest`), SHA-256-Prüfung, Backup vor Installation, Ziel `EPxx`/`GPxx`/`SPxx` im Spielverzeichnis. |
+| Update-Check | GitHub Releases API; 404 (kein Release) gilt als „aktuell“ statt als Fehler. |
+| Rechtliches | MIT-Lizenz (`LICENSE`), Disclaimer in `README.md` (inoffiziell, keine Verbindung zu EA/Maxis). |
+
+**Verifikation (Windows-VM `192.168.122.10`, kein Spiel installiert):**
+- `--selftest --json`: `overall=ok`, 6/6 Canary-Checks grün (Suche 5 Treffer, Filter 100 Packs, Detail 8 Bilder/18 Packs, Tray-Metadaten, Payload 216.804 B, Thumbnail JPEG 37.936 B).
+- Automatisierte UI-Klicks (geplante Aufgabe `/it`, Fenster relativ): Suche „Weihnachten“ → 24 Ideen mit Thumbnails; Detail-Modal mit Bildern; „Herunterladen“ → Erfolgsmeldung, 4 Tray-Dateien geschrieben; „Meine Sachen“ listet den Inhalt; „Löschen“ → Bestätigung → 4 Dateien im Papierkorb, Liste leer.
+- Weitere UI-Flows: Backup „Alles als ZIP sichern“ → 438.234-Byte-ZIP und Erfolgsmeldung; „Kaputte prüfen“ → „1 Inhalte geprüft, 0 mit Auffälligkeiten“.
+- CLI auf der VM: Download (9 Dateien), Backup, Löschen → Papierkorb, ZIP-Import, `validate` (`ok: true`), `duplicates` (verwaisten Eintrag erkannt), `history`, `doctor` (Spiel nicht gefunden → Galerie-Modus).
+- Offline-Tests: `cargo test -p sims4cm-core -p sims4cm-gallery -p sims4cm-tray -p sims4cm-store -p sims4cm-cli` → 24 Tests grün.
+- Größe: UI-EXE 12.077.568 B, CLI 3.956.736 B, Release-ZIP (beide EXEs + README + LICENSE, Deflate) 8.436.333 B ≤ 15 MB (`dist/Sims4ContentManager-0.1.0-windows.zip`).
 
 ---
 
