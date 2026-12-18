@@ -26,8 +26,7 @@ impl Default for Endpoints {
                 "http://sims4cdn.ea.com/content-prod.ts4/prod/{FOLDER}/{GUID}.dat".into(),
             image_url:
                 "https://athena.thesims.com/v2/images/{TYPE}/{FOLDER}/{GUID}/{INDEX}.jpg".into(),
-            update_url: "https://api.github.com/repos/Nick768/sims4-content-manager/releases/latest"
-                .into(),
+            update_url: "https://github.com/Nick768/sims4-content-manager/releases/latest".into(),
             user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36".into(),
             referer: "https://www.ea.com/".into(),
         }

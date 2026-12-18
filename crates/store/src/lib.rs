@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use sims4cm_core::endpoints::Endpoints;
-use sims4cm_core::error::{AppError, ErrorCode};
+use sims4cm_core::error::{snippet, AppError, ErrorCode};
 use sims4cm_core::game::pack_dir;
 use sims4cm_core::http::HttpClient;
 use sims4cm_core::process::hide_console_window;
@@ -277,12 +277,18 @@ fn unescape_json(s: &str) -> String {
     out
 }
 
-/// Prüft GitHub Releases (still, 1x/Tag oder manuell).
+/// Prüft GitHub Releases über die Web-Weiterleitung von `/releases/latest`.
+///
+/// Bewusst nicht über die GitHub-API: die unauthentifizierte API ist auf 60
+/// Anfragen pro Stunde und IP begrenzt (HTTP 403 „API rate limit exceeded“),
+/// was bei mehreren Geräten hinter derselben IP oder häufigen Starts sofort
+/// zu Update-Fehlern führt. Die Web-Weiterleitung liefert das Tag ohne Limit.
 pub fn check_update(http: &HttpClient, current_version: &str) -> Result<UpdateInfo, AppError> {
+    let update_url = &http.endpoints.update_url;
     let resp = match http.get_with_headers(
-        &http.endpoints.update_url,
-        Some("application/json"),
-        &[("Accept", "application/vnd.github+json")],
+        update_url,
+        Some("text/html,application/xhtml+xml"),
+        &[("Accept", "text/html,application/xhtml+xml")],
     ) {
         Ok(r) => r,
         Err(e) if e.context.get("http_status").and_then(|v| v.as_u64()) == Some(404) => {
@@ -297,50 +303,83 @@ pub fn check_update(http: &HttpClient, current_version: &str) -> Result<UpdateIn
         }
         Err(e) => return Err(e),
     };
-    let json: serde_json::Value = serde_json::from_slice(&resp.body).map_err(|e| {
-        AppError::new(
-            ErrorCode::Update,
-            "Die Update-Antwort war unerwartet",
-            "Versuche es später nochmal.",
-            format!("Update-JSON: {e}"),
-        )
-        .with_context("url", http.endpoints.update_url.clone())
-    })?;
-    let version = json
-        .get("tag_name")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim_start_matches('v')
-        .to_string();
+    let tag = release_tag_from_url(&resp.url)
+        .or_else(|| release_tag_from_html(&resp.body))
+        .ok_or_else(|| {
+            AppError::new(
+                ErrorCode::Update,
+                "Die Update-Antwort enthielt keine Version",
+                "Versuche es später nochmal.",
+                "GitHub-Release-Seite ohne erkennbaren Tag",
+            )
+            .with_context("url", update_url.clone())
+            .with_context("final_url", resp.url.clone())
+            .with_context("response_snippet", snippet(&resp.body))
+        })?;
+    let version = tag.trim_start_matches('v').to_string();
     if version.is_empty() {
         return Err(AppError::new(
             ErrorCode::Update,
             "Die Update-Antwort enthielt keine Version",
             "Versuche es später nochmal.",
-            "GitHub-Antwort ohne tag_name",
+            "GitHub-Release-Tag war leer",
         ));
     }
-    let url = json
-        .get("html_url")
-        .and_then(|v| v.as_str())
-        .unwrap_or("https://github.com/Nick768/sims4-content-manager/releases")
-        .to_string();
-    let notes = json
-        .get("body")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let published_at = json
-        .get("published_at")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
+    let url = if resp.url.contains("/releases/tag/") {
+        resp.url.clone()
+    } else {
+        let base = update_url
+            .trim_end_matches('/')
+            .trim_end_matches("/latest")
+            .trim_end_matches("/latest/");
+        format!("{}/tag/{}", base, tag)
+    };
     Ok(UpdateInfo {
         is_newer: version_is_newer(&version, current_version),
         version,
         url,
-        notes,
-        published_at,
+        notes: String::new(),
+        published_at: None,
     })
+}
+
+/// Extrahiert den Release-Tag aus der finalen Redirect-URL
+/// (`.../releases/tag/v0.2.0`).
+fn release_tag_from_url(url: &str) -> Option<String> {
+    let after = url.split("/releases/tag/").nth(1)?;
+    let raw = after.split(['?', '#', '/']).next()?.trim();
+    if raw.is_empty() || raw.contains('*') || raw.contains('{') {
+        return None;
+    }
+    Some(raw.to_string())
+}
+
+/// Fallback, falls die finale URL nicht das Tag enthält: sucht den ersten
+/// echten `/releases/tag/<tag>`-Link im HTML.
+fn release_tag_from_html(body: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(body);
+    let mut offset = 0usize;
+    const NEEDLE: &str = "/releases/tag/";
+    while let Some(pos) = text[offset..].find(NEEDLE) {
+        let start = offset + pos + NEEDLE.len();
+        let raw = text[start..]
+            .split(|c: char| {
+                !(c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' || c == '+')
+            })
+            .next()
+            .unwrap_or("");
+        let candidate = raw.trim_start_matches('v');
+        if candidate
+            .chars()
+            .next()
+            .map(|c| c.is_ascii_digit())
+            .unwrap_or(false)
+        {
+            return Some(raw.to_string());
+        }
+        offset = start;
+    }
+    None
 }
 
 fn parse_semver(v: &str) -> (u32, u32, u32) {
@@ -669,6 +708,17 @@ mod tests {
         assert!(!version_is_newer("1.2.0", "1.2.0"));
         assert!(!version_is_newer("1.1.9", "1.2.0"));
         assert!(version_is_newer("v2.0.0", "v1.9.9"));
+    }
+
+    #[test]
+    fn release_tag_extraction() {
+        assert_eq!(
+            release_tag_from_url("https://github.com/Nick768/sims4-content-manager/releases/tag/v0.2.0"),
+            Some("v0.2.0".to_string())
+        );
+        assert_eq!(release_tag_from_url("https://github.com/Nick768/sims4-content-manager/releases"), None);
+        let html = br#"<a href=\"/Nick768/sims4-content-manager/releases/tag/*name\">x</a><a href=\"/Nick768/sims4-content-manager/releases/tag/v0.2.0\">v</a>"#;
+        assert_eq!(release_tag_from_html(html), Some("v0.2.0".to_string()));
     }
 
     #[test]
