@@ -5,6 +5,7 @@ use sims4cm_core::endpoints::Endpoints;
 use sims4cm_core::error::{AppError, ErrorCode};
 use sims4cm_core::game::pack_dir;
 use sims4cm_core::http::HttpClient;
+use sims4cm_core::process::hide_console_window;
 use sims4cm_gallery::client::GalleryClient;
 use sims4cm_gallery::models::GalleryPackInfo;
 use std::collections::HashSet;
@@ -618,9 +619,10 @@ fn now_secs() -> i64 {
 pub fn open_url(url: &str) -> std::io::Result<()> {
     #[cfg(windows)]
     {
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", url])
-            .spawn()?;
+        let mut cmd = std::process::Command::new("cmd");
+        cmd.args(["/C", "start", "", url]);
+        hide_console_window(&mut cmd);
+        cmd.spawn()?;
         Ok(())
     }
     #[cfg(target_os = "macos")]
@@ -639,7 +641,10 @@ pub fn open_url(url: &str) -> std::io::Result<()> {
 pub fn open_folder(path: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {
-        std::process::Command::new("explorer").arg(path).spawn()?;
+        let mut cmd = std::process::Command::new("explorer");
+        cmd.arg(path);
+        hide_console_window(&mut cmd);
+        cmd.spawn()?;
         Ok(())
     }
     #[cfg(target_os = "macos")]

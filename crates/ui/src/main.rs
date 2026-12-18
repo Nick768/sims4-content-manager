@@ -5,7 +5,7 @@ slint::include_modules!();
 
 use sims4cm_core::error::AppError;
 use sims4cm_core::game::GameInfo;
-use sims4cm_core::paths::{detect_mods_dir, detect_tray_dir, docs_dir_from_tray, AppPaths};
+use sims4cm_core::paths::{detect_mods_dir, detect_tray_dir, docs_dir_from_tray, normalize_path, AppPaths};
 use sims4cm_diagnostics::{LogAnalysis, ModScan};
 use sims4cm_core::settings::AppSettings;
 use sims4cm_gallery::models::{GalleryFilters, GallerySummary};
@@ -604,7 +604,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let game_dir = s.settings.game_dir.clone();
         let game_version = s.settings.game_version_manual.clone();
         let game_id = s.send(Cmd::Game {
-            install_dir: game_dir,
+            install_dir: game_dir.clone(),
             version: game_version,
         });
         s.pending.insert(game_id, 103);
@@ -613,7 +613,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let store_locale = locale_of(&s);
         let store_id = s.send(Cmd::Store {
             locale: store_locale,
-            game_dir: None,
+            game_dir,
         });
         s.pending.insert(store_id, 102);
         if let Some(m) = s.mods_dir.clone() {
@@ -1113,7 +1113,7 @@ fn handle_payload(ui: &App, st: &mut State, kind: u64, payload: Payload) {
             }
             ui.set_store_status(
                 format!(
-                    "{} Produkte geladen. Pack-Daten: {}",
+                    "{} Produkte geladen. {}",
                     st.store_products.len(),
                     manifest_dir
                 )
@@ -1152,6 +1152,14 @@ fn handle_payload(ui: &App, st: &mut State, kind: u64, payload: Payload) {
                 .into(),
             );
             st.game = info;
+            // Falls die Store-Seite bereits offen ist, Installationsstatus aktualisieren.
+            if ui.get_page() == 2 {
+                let locale = locale_of(st);
+                let game_dir = st.game.install_dir.clone();
+                ui.set_store_loading(true);
+                let id = st.send(Cmd::Store { locale, game_dir });
+                st.pending.insert(id, 31);
+            }
             // Auto-Update-Check 1×/Tag
             if !st.update_checked_this_session {
                 st.update_checked_this_session = true;
@@ -1758,14 +1766,14 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                 }
             }
             if page == 2 {
-                if let Some(t) = s.tray.clone() {
-                    let locale = locale_of(&s);
-                    let id = s.send(Cmd::Store {
-                        locale,
-                        game_dir: t.parent().map(|p| p.to_path_buf()),
-                    });
-                    s.pending.insert(id, 31);
-                }
+                let locale = locale_of(&s);
+                let game_dir = s
+                    .game
+                    .install_dir
+                    .clone()
+                    .or_else(|| s.settings.game_dir.clone());
+                let id = s.send(Cmd::Store { locale, game_dir });
+                s.pending.insert(id, 31);
                 ui.set_store_loading(true);
             }
             if page == 4 {
@@ -2728,7 +2736,11 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
             let mut s = st.borrow_mut();
             let locale = locale_of(&s);
             ui.set_store_loading(true);
-            let game_dir = s.game.install_dir.clone();
+            let game_dir = s
+                .game
+                .install_dir
+                .clone()
+                .or_else(|| s.settings.game_dir.clone());
             let id = s.send(Cmd::Store { locale, game_dir });
             s.pending.insert(id, 31);
         });
@@ -2815,6 +2827,7 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                 .set_title("Sims-4-Tray-Ordner wählen")
                 .pick_folder()
             {
+                let dir = normalize_path(dir);
                 let mut s = st.borrow_mut();
                 s.settings.tray_dir = Some(dir.clone());
                 s.tray = Some(dir.clone());
@@ -2853,6 +2866,7 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                 .set_title("Sims-4-Spielordner wählen")
                 .pick_folder()
             {
+                let dir = normalize_path(dir);
                 let mut s = st.borrow_mut();
                 s.settings.game_dir = Some(dir.clone());
                 ui.set_settings_game_text(dir.display().to_string().into());
@@ -2882,8 +2896,16 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
             s.settings.tray_dir = if tray_text.is_empty() {
                 None
             } else {
-                Some(PathBuf::from(tray_text.clone()))
+                Some(normalize_path(PathBuf::from(tray_text)))
             };
+            ui.set_settings_tray_text(
+                s.settings
+                    .tray_dir
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default()
+                    .into(),
+            );
             s.tray = s
                 .settings
                 .tray_dir
@@ -2893,8 +2915,16 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
             s.settings.game_dir = if game_text.is_empty() {
                 None
             } else {
-                Some(PathBuf::from(game_text))
+                Some(normalize_path(PathBuf::from(game_text)))
             };
+            ui.set_settings_game_text(
+                s.settings
+                    .game_dir
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default()
+                    .into(),
+            );
             let version_text = ui.get_settings_version_text().trim().to_string();
             s.settings.game_version_manual = if version_text.is_empty() {
                 None
@@ -2905,8 +2935,16 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
             s.settings.mods_dir = if mods_text.is_empty() {
                 None
             } else {
-                Some(PathBuf::from(mods_text))
+                Some(normalize_path(PathBuf::from(mods_text)))
             };
+            ui.set_settings_mods_text(
+                s.settings
+                    .mods_dir
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default()
+                    .into(),
+            );
             s.mods_dir = detect_mods_dir(&s.settings, s.tray.as_deref());
             match s.settings.save(&s.paths.settings_file) {
                 Ok(_) => msg(&ui, 0, "Einstellungen gespeichert."),
@@ -2940,6 +2978,12 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                 let mods = s.mods_dir.clone();
                 let id = s.send(Cmd::LogsScan { docs_dir: docs, mods_dir: mods });
                 s.pending.insert(id, 41);
+            }
+            if s.store_loaded {
+                let locale = locale_of(&s);
+                let game_dir = s.settings.game_dir.clone();
+                let id = s.send(Cmd::Store { locale, game_dir });
+                s.pending.insert(id, 31);
             }
         });
     }
@@ -3160,6 +3204,7 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                 .set_title("Sims-4-Mods-Ordner wählen")
                 .pick_folder()
             {
+                let dir = normalize_path(dir);
                 let mut s = st.borrow_mut();
                 s.settings.mods_dir = Some(dir.clone());
                 s.mods_dir = Some(dir.clone());

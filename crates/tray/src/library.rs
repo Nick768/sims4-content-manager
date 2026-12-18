@@ -8,6 +8,7 @@ use crate::files::{
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sims4cm_core::error::{AppError, ErrorCode};
+use sims4cm_core::process::hide_console_window;
 use sims4cm_gallery::fetch::DownloadedItem;
 use sims4cm_gallery::tray::{uuid2guid, EXCHANGE_BLUEPRINT, EXCHANGE_HOUSEHOLD, EXCHANGE_ROOM};
 use std::collections::{BTreeMap, HashSet};
@@ -122,10 +123,10 @@ pub fn is_game_running() -> bool {
     }
     if cfg!(windows) {
         for exe in ["TS4_x64.exe", "TS4.exe"] {
-            if let Ok(out) = std::process::Command::new("tasklist")
-                .args(["/FI", &format!("IMAGENAME eq {exe}"), "/NH"])
-                .output()
-            {
+            let mut cmd = std::process::Command::new("tasklist");
+            cmd.args(["/FI", &format!("IMAGENAME eq {exe}"), "/NH"]);
+            hide_console_window(&mut cmd);
+            if let Ok(out) = cmd.output() {
                 let s = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
                 if s.contains(&exe.to_ascii_lowercase()) {
                     return true;
@@ -134,10 +135,10 @@ pub fn is_game_running() -> bool {
         }
         false
     } else {
-        if let Ok(out) = std::process::Command::new("ps")
-            .args(["-e", "-o", "comm="])
-            .output()
-        {
+        let mut cmd = std::process::Command::new("ps");
+        cmd.args(["-e", "-o", "comm="]);
+        hide_console_window(&mut cmd);
+        if let Ok(out) = cmd.output() {
             let s = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
             return s
                 .lines()

@@ -5,7 +5,7 @@ use sims4cm_core::error::{AppError, ErrorCode};
 use sims4cm_core::game::{detect_game, scan_packs, GameProbeOptions};
 use sims4cm_core::http::HttpClient;
 use sims4cm_core::logging::append_log;
-use sims4cm_core::paths::AppPaths;
+use sims4cm_core::paths::{normalize_path, AppPaths};
 use sims4cm_diagnostics::{analyze_logs, delete_mods, scan_mods, toggle_mod, LogAnalysis, ModScan};
 use sims4cm_gallery::canary::{run_canary, CanaryReport};
 use sims4cm_gallery::client::GalleryClient;
@@ -1016,7 +1016,13 @@ impl Service {
             .collect();
         let products = fetch_store_products(&self.http, locale, &installed)?;
         let packs: Vec<String> = installed.into_iter().collect();
-        let manifest_dir = self.paths.data_dir.join("packs").display().to_string();
+        let manifest_dir = match &game_dir {
+            Some(g) => format!(
+                "Packs im Spielordner: {}",
+                normalize_path(g.clone()).display()
+            ),
+            None => "Spielordner nicht erkannt – bitte in den Einstellungen wählen.".to_string(),
+        };
         Ok(Payload::Store {
             products,
             packs,
