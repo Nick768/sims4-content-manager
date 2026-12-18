@@ -2,7 +2,9 @@
 //! installed game version. All probes are best-effort; callers must handle
 //! "unknown" gracefully.
 
+use crate::paths::normalize_path;
 use crate::pe::pe_file_version;
+use crate::process::hide_console_window;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -85,6 +87,8 @@ pub struct GameEnv {
     pub registry: Vec<(String, String, String)>,
     pub known_roots: Vec<PathBuf>,
     pub is_windows: bool,
+    /// Override for the German/English documents folder fallback in tests.
+    pub german_locale: Option<bool>,
 }
 
 pub fn detect_game(opts: &GameProbeOptions) -> GameInfo {
@@ -102,12 +106,7 @@ pub fn detect_game(opts: &GameProbeOptions) -> GameInfo {
     }
 
     // 2. User documents folder (GameVersion.txt lives there).
-    if let Some(docs) = find_docs_dir(&env) {
-        let version_file = docs.join("GameVersion.txt");
-        if version_file.is_file() {
-            info.docs_dir = Some(docs.clone());
-        }
-    }
+    info.docs_dir = find_docs_dir(&env);
 
     // 3. Version: manual override > GameVersion.txt > exe file version.
     if let Some(v) = &opts.version {
@@ -128,8 +127,8 @@ pub fn detect_game(opts: &GameProbeOptions) -> GameInfo {
     }
     if info.version.is_none() {
         if let Some(dir) = &info.install_dir {
-            for exe in ["Game/Bin/TS4_x64.exe", "Game/Bin/TS4.exe"] {
-                let p = dir.join(exe);
+            for exe in ["TS4_x64.exe", "TS4.exe"] {
+                let p = dir.join("Game").join("Bin").join(exe);
                 if let Ok(bytes) = std::fs::read(&p) {
                     if let Some(v) = pe_file_version(&bytes) {
                         let raw = v
@@ -139,7 +138,8 @@ pub fn detect_game(opts: &GameProbeOptions) -> GameInfo {
                             .join(".");
                         if let Some(parsed) = GameVersion::parse(&raw) {
                             info.version = Some(parsed);
-                            info.version_source = Some(format!("Dateiversion von {}", p.display()));
+                            info.version_source =
+                                Some(format!("Dateiversion von {}", normalize_path(p).display()));
                             break;
                         }
                     }
@@ -148,7 +148,8 @@ pub fn detect_game(opts: &GameProbeOptions) -> GameInfo {
         }
     }
 
-    // 4. Installed packs (folders under Game/Bin/Packs).
+    // 4. Installed packs (pack folders directly in the game folder; legacy
+    // Installationen may also keep them under Game/Bin/Packs).
     if let Some(dir) = &info.install_dir {
         info.packs = scan_packs(dir);
     }
@@ -156,29 +157,34 @@ pub fn detect_game(opts: &GameProbeOptions) -> GameInfo {
 }
 
 fn looks_like_game_dir(p: &Path) -> bool {
-    p.join("Game/Bin/TS4_x64.exe").is_file()
-        || p.join("Game/Bin/TS4.exe").is_file()
-        || p.join("Game/Bin/Packs").is_dir()
+    p.join("Game").join("Bin").join("TS4_x64.exe").is_file()
+        || p.join("Game").join("Bin").join("TS4.exe").is_file()
+        || p.join("Game").join("Bin").join("Packs").is_dir()
 }
 
 pub fn scan_packs(game_dir: &Path) -> Vec<String> {
     let mut out = Vec::new();
-    let packs_dir = game_dir.join("Game/Bin/Packs");
-    let Ok(rd) = std::fs::read_dir(&packs_dir) else {
-        return out;
-    };
-    for entry in rd.flatten() {
-        if !entry.path().is_dir() {
+    let roots = [
+        normalize_path(game_dir.to_path_buf()),
+        game_dir.join("Game").join("Bin").join("Packs"),
+    ];
+    for packs_dir in roots {
+        let Ok(rd) = std::fs::read_dir(&packs_dir) else {
             continue;
-        }
-        let name = entry.file_name().to_string_lossy().to_uppercase();
-        if is_pack_code(&name) {
-            // Ignore stub folders without payload (some Installationen leave empty dirs).
-            let has_payload = std::fs::read_dir(entry.path())
-                .map(|mut it| it.next().is_some())
-                .unwrap_or(false);
-            if has_payload {
-                out.push(name);
+        };
+        for entry in rd.flatten() {
+            if !entry.path().is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_uppercase();
+            if is_pack_code(&name) {
+                // Ignore stub folders without payload (some Installationen leave empty dirs).
+                let has_payload = std::fs::read_dir(entry.path())
+                    .map(|mut it| it.next().is_some())
+                    .unwrap_or(false);
+                if has_payload {
+                    out.push(name);
+                }
             }
         }
     }
@@ -201,91 +207,146 @@ pub fn is_pack_code(s: &str) -> bool {
 fn install_candidates(opts: &GameProbeOptions, env: &GameEnv) -> Vec<(PathBuf, String)> {
     let mut c: Vec<(PathBuf, String)> = Vec::new();
     if let Some(p) = &opts.install_dir {
-        c.push((p.clone(), "Einstellungen (manuell)".into()));
+        c.push((normalize_path(p.clone()), "Einstellungen (manuell)".into()));
     }
     if let Some(p) = &env.sims4_game_dir {
-        c.push((p.clone(), "Umgebungsvariable SIMS4_GAME_DIR".into()));
+        c.push((
+            normalize_path(p.clone()),
+            "Umgebungsvariable SIMS4_GAME_DIR".into(),
+        ));
     }
     if env.is_windows {
         for (key, value) in [
             (r"HKLM\SOFTWARE\WOW6432Node\Maxis\The Sims 4", "Install Dir"),
+            (r"HKLM\SOFTWARE\WOW6432Node\Maxis\Die Sims 4", "Install Dir"),
             (r"HKLM\SOFTWARE\Maxis\The Sims 4", "Install Dir"),
-            (
-                r"HKLM\SOFTWARE\WOW6432Node\EA Games\The Sims 4",
-                "Install Dir",
-            ),
+            (r"HKLM\SOFTWARE\Maxis\Die Sims 4", "Install Dir"),
+            (r"HKLM\SOFTWARE\WOW6432Node\EA Games\The Sims 4", "Install Dir"),
+            (r"HKLM\SOFTWARE\WOW6432Node\EA Games\Die Sims 4", "Install Dir"),
             (r"HKLM\SOFTWARE\EA Games\The Sims 4", "Install Dir"),
+            (r"HKLM\SOFTWARE\EA Games\Die Sims 4", "Install Dir"),
             (r"HKCU\Software\Maxis\The Sims 4", "Install Dir"),
+            (r"HKCU\Software\Maxis\Die Sims 4", "Install Dir"),
+            (r"HKCU\Software\EA Games\The Sims 4", "Install Dir"),
+            (r"HKCU\Software\EA Games\Die Sims 4", "Install Dir"),
         ] {
             if let Some(v) = reg_query(env, key, value) {
-                c.push((PathBuf::from(v), format!("Registry {key}")));
+                c.push((
+                    normalize_path(PathBuf::from(v)),
+                    format!("Registry {key}"),
+                ));
             }
         }
         // Steam library folders.
         if let Some(steam) = reg_query(env, r"HKCU\Software\Valve\Steam", "SteamPath") {
-            let steam = PathBuf::from(steam.replace('/', "\\"));
+            let steam = normalize_path(PathBuf::from(steam.replace('/', "\\")));
             for lib in steam_libraries(&steam) {
                 if let Some(vdf) = read_acf(&lib, 1222670) {
                     if let Some(dir) = vdf
                         .lines()
                         .find_map(|l| l.split('"').nth(3).map(|s| s.to_string()))
                     {
-                        let p = lib.join("steamapps/common").join(dir);
+                        let p = normalize_path(
+                            lib.join("steamapps").join("common").join(dir),
+                        );
                         c.push((p, "Steam-Bibliothek".into()));
                     }
                 }
             }
         }
+        let names = ["Die Sims 4", "The Sims 4"];
         for root in &env.known_roots {
-            for rel in [
-                "Program Files (x86)/Origin Games/The Sims 4",
-                "Program Files (x86)/EA Games/The Sims 4",
-                "Program Files/EA Games/The Sims 4",
-                "Program Files (x86)/Steam/steamapps/common/The Sims 4",
-                "Program Files/Steam/steamapps/common/The Sims 4",
-                "Games/The Sims 4",
-                "Origin Games/The Sims 4",
-                "EA Games/The Sims 4",
-            ] {
-                c.push((root.join(rel), "Standardpfad".into()));
+            let root = normalize_path(root.clone());
+            let bases = [
+                root.join("Program Files (x86)").join("Origin Games"),
+                root.join("Program Files (x86)").join("EA Games"),
+                root.join("Program Files").join("Origin Games"),
+                root.join("Program Files").join("EA Games"),
+                root.join("Program Files (x86)")
+                    .join("Steam")
+                    .join("steamapps")
+                    .join("common"),
+                root.join("Program Files")
+                    .join("Steam")
+                    .join("steamapps")
+                    .join("common"),
+                root.join("Games"),
+                root.join("Origin Games"),
+                root.join("EA Games"),
+            ];
+            for base in &bases {
+                for name in names {
+                    c.push((normalize_path(base.join(name)), "Standardpfad".into()));
+                }
             }
         }
     }
     c
 }
 
+#[cfg(windows)]
+fn system_is_german() -> bool {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetUserDefaultUILanguage() -> u16;
+    }
+    let lang = unsafe { GetUserDefaultUILanguage() };
+    (lang & 0x03ff) == 0x07
+}
+
+#[cfg(not(windows))]
+fn system_is_german() -> bool {
+    false
+}
+
 fn find_docs_dir(env: &GameEnv) -> Option<PathBuf> {
     if let Some(d) = &env.sims4_documents {
-        return Some(d.clone());
+        return Some(normalize_path(d.clone()));
     }
     if !env.is_windows {
         return None;
     }
+    let german = env.german_locale.unwrap_or_else(system_is_german);
+    let names: [&str; 2] = if german {
+        ["Die Sims 4", "The Sims 4"]
+    } else {
+        ["The Sims 4", "Die Sims 4"]
+    };
+    let preferred = names[0];
     let personal = reg_query(
         env,
         r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
         "Personal",
     );
     if let Some(p) = personal {
-        let p = PathBuf::from(p);
-        let sims = p.join("Electronic Arts/The Sims 4");
-        if sims.is_dir() || p.is_dir() {
-            return Some(sims);
+        let p = normalize_path(PathBuf::from(p));
+        for name in names {
+            let sims = p.join("Electronic Arts").join(name);
+            if sims.is_dir() {
+                return Some(sims);
+            }
+        }
+        if p.is_dir() {
+            return Some(p.join("Electronic Arts").join(preferred));
         }
     }
     if let Some(profile) = &env.userprofile {
-        for rel in [
-            "Documents/Electronic Arts/The Sims 4",
-            "OneDrive/Documents/Electronic Arts/The Sims 4",
-            "OneDrive/Dokumente/Electronic Arts/The Sims 4",
-        ] {
-            let p = profile.join(rel);
-            if p.is_dir() {
-                return Some(p);
+        let profile = normalize_path(profile.clone());
+        let roots = [
+            profile.join("Documents"),
+            profile.join("OneDrive").join("Documents"),
+            profile.join("OneDrive").join("Dokumente"),
+        ];
+        for root in &roots {
+            for name in names {
+                let p = root.join("Electronic Arts").join(name);
+                if p.is_dir() {
+                    return Some(p);
+                }
             }
         }
         // Standard location even when not yet created.
-        return Some(profile.join("Documents/Electronic Arts/The Sims 4"));
+        return Some(profile.join("Documents").join("Electronic Arts").join(preferred));
     }
     None
 }
@@ -330,10 +391,10 @@ fn reg_query(env: &GameEnv, key: &str, value: &str) -> Option<String> {
     }
     if !env.is_windows || env.registry.is_empty() {
         // Live registry read.
-        let out = Command::new("reg")
-            .args(["query", key, "/v", value])
-            .output()
-            .ok()?;
+        let mut cmd = Command::new("reg");
+        cmd.args(["query", key, "/v", value]);
+        hide_console_window(&mut cmd);
+        let out = cmd.output().ok()?;
         if !out.status.success() {
             return None;
         }
@@ -367,17 +428,22 @@ impl GameEnv {
                 let mut roots = Vec::new();
                 for envk in ["ProgramFiles", "ProgramFiles(x86)", "SystemDrive"] {
                     if let Some(v) = std::env::var_os(envk) {
-                        let p = PathBuf::from(v);
                         if envk == "SystemDrive" {
-                            roots.push(p.join("/"));
+                            let mut s = v.to_string_lossy().to_string();
+                            while s.ends_with(['\\', '/']) {
+                                s.pop();
+                            }
+                            s.push('\\');
+                            roots.push(normalize_path(PathBuf::from(s)));
                         } else {
-                            roots.push(p);
+                            roots.push(normalize_path(PathBuf::from(v)));
                         }
                     }
                 }
                 roots
             },
             is_windows: cfg!(windows),
+            german_locale: None,
         }
     }
 }
@@ -385,7 +451,7 @@ impl GameEnv {
 /// All known packs for a given game version table are described in
 /// `compat::PackTable`.
 pub fn pack_dir(game_dir: &Path, code: &str) -> PathBuf {
-    game_dir.join("Game/Bin/Packs").join(code)
+    normalize_path(game_dir.join(code))
 }
 
 #[cfg(test)]
@@ -416,9 +482,12 @@ mod tests {
         let docs = tmp.join("docs");
         std::fs::create_dir_all(game.join("Game/Bin/TS4_x64.exe").parent().unwrap()).unwrap();
         std::fs::write(game.join("Game/Bin/TS4_x64.exe"), b"MZ").unwrap();
-        std::fs::create_dir_all(game.join("Game/Bin/Packs/EP01/Delta")).unwrap();
-        std::fs::create_dir_all(game.join("Game/Bin/Packs/GP10/Delta")).unwrap();
-        std::fs::create_dir_all(game.join("Game/Bin/Packs/EP99")).unwrap(); // empty stub
+        // Real Sims 4 layout: packs live directly in the game folder.
+        std::fs::create_dir_all(game.join("EP01/Delta")).unwrap();
+        std::fs::create_dir_all(game.join("GP10/Delta")).unwrap();
+        std::fs::create_dir_all(game.join("EP99")).unwrap(); // empty stub
+        // Legacy Installation layout remains supported.
+        std::fs::create_dir_all(game.join("Game/Bin/Packs/SP01/Delta")).unwrap();
         std::fs::create_dir_all(&docs).unwrap();
         std::fs::write(docs.join("GameVersion.txt"), "1.108.349.1020\n").unwrap();
 
@@ -433,7 +502,10 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(info.install_dir.as_deref(), Some(game.as_path()));
-        assert_eq!(info.packs, vec!["EP01".to_string(), "GP10".to_string()]);
+        assert_eq!(
+            info.packs,
+            vec!["EP01".to_string(), "GP10".to_string(), "SP01".to_string()]
+        );
         assert_eq!(info.version.as_ref().unwrap().raw, "1.108.349.1020");
         assert!(info.version_source.unwrap().contains("GameVersion.txt"));
 
@@ -459,5 +531,39 @@ mod tests {
         assert!(!is_pack_code("E"));
         assert!(!is_pack_code("EP"));
         assert!(!is_pack_code("EPX1"));
+    }
+
+    #[test]
+    fn pack_dir_is_in_game_folder() {
+        let root = std::env::temp_dir().join("sims4cm-packdir-test");
+        assert_eq!(pack_dir(&root, "EP05"), root.join("EP05"));
+    }
+
+    #[test]
+    fn detect_german_docs_folder() {
+        let tmp = std::env::temp_dir().join(format!("sims4cm-docs-de-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let profile = tmp.join("profile");
+        let german_docs = profile
+            .join("Documents")
+            .join("Electronic Arts")
+            .join("Die Sims 4");
+        std::fs::create_dir_all(&german_docs).unwrap();
+        std::fs::write(german_docs.join("GameVersion.txt"), "1.108.349.1020\n").unwrap();
+        let env = GameEnv {
+            userprofile: Some(profile),
+            is_windows: true,
+            german_locale: Some(true),
+            // Prevent live registry queries in tests.
+            registry: vec![("dummy".into(), "x".into(), "y".into())],
+            ..Default::default()
+        };
+        let info = detect_game(&GameProbeOptions {
+            env: Some(env),
+            ..Default::default()
+        });
+        assert_eq!(info.docs_dir.as_deref(), Some(german_docs.as_path()));
+        assert_eq!(info.version.unwrap().raw, "1.108.349.1020");
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

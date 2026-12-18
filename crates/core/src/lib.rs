@@ -5,6 +5,7 @@ pub mod http;
 pub mod logging;
 pub mod paths;
 pub mod pe;
+pub mod process;
 pub mod settings;
 
 pub use endpoints::Endpoints;

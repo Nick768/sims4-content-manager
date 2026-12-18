@@ -1,5 +1,6 @@
 //! Persistent user settings (`settings.json`), written atomically.
 
+use crate::paths::normalize_path;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -40,10 +41,14 @@ impl Default for AppSettings {
 
 impl AppSettings {
     pub fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path)
+        let mut s: AppSettings = std::fs::read_to_string(path)
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        s.tray_dir = s.tray_dir.map(normalize_path);
+        s.game_dir = s.game_dir.map(normalize_path);
+        s.mods_dir = s.mods_dir.map(normalize_path);
+        s
     }
 
     pub fn load_or_default(path: &Path) -> Self {
@@ -54,7 +59,11 @@ impl AppSettings {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let json = serde_json::to_string_pretty(self).unwrap_or_else(|_| "{}".into());
+        let mut normalized = self.clone();
+        normalized.tray_dir = normalized.tray_dir.map(normalize_path);
+        normalized.game_dir = normalized.game_dir.map(normalize_path);
+        normalized.mods_dir = normalized.mods_dir.map(normalize_path);
+        let json = serde_json::to_string_pretty(&normalized).unwrap_or_else(|_| "{}".into());
         let tmp = path.with_extension(format!("json.tmp-{}", std::process::id()));
         std::fs::write(&tmp, json)?;
         match std::fs::rename(&tmp, path) {
@@ -84,7 +93,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let file = dir.join("settings.json");
         let mut s = AppSettings::default();
-        s.tray_dir = Some(PathBuf::from("Z:/Tray"));
+        s.tray_dir = Some(normalize_path(PathBuf::from("Z:/Tray")));
         s.delete_to_trash = false;
         s.save(&file).unwrap();
         let loaded = AppSettings::load(&file);

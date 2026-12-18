@@ -39,8 +39,9 @@ Screenshots aus der Windows-Test-VM (Beispielinhalte/Testdaten):
 - **Backup & Restore**: ZIP-Export (alles oder Auswahl) und ZIP-/Ordner-Import.
 - **Prüfung**: defekte Einträge finden, Duplikate/verwaiste Dateien erkennen,
   Verlauf anzeigen/exportieren.
-- **Store**: Pack-Katalog und Pack-Status (EP/GP/SP/Kits), experimenteller
-  Pack-Download per Manifest (`data/packs/<CODE>.json`) mit Backup.
+- **Store**: Pack-Katalog und Pack-Status (EP/GP/SP/Kits; Packs werden direkt im
+  Spielordner erkannt, die alte Ablage `Game/Bin/Packs` bleibt unterstützt),
+  experimenteller Pack-Download per Manifest (`data/packs/<CODE>.json`) mit Backup.
 - **Spielversion**: erkennt Installation und liest die Version aus der Spiel-Binary
   (Anzeige, keine Blockade). Fehlt das Spiel, läuft der Galerie-Modus vollständig.
 - **Spielstart**: Ist die Sims-4-EXE auffindbar, erscheint oben rechts ein Play-Button,
@@ -58,6 +59,11 @@ Screenshots aus der Windows-Test-VM (Beispielinhalte/Testdaten):
   (dedupliziert mit letztem Auftreten). In Mod- und Fehlerlisten werden passende
   „Kurz zuvor“-Hinweise (14 Tage für Mods, 3 Tage für Installationen/Packs) eingeblendet,
   um Rückschlüsse auf Mod-/Pack-Probleme zu ziehen.
+- **Pfade & Ordner**: erkennt deutsche und englische Ordnernamen („Die Sims 4“
+  und „The Sims 4“) für Spiel, Dokumente, Tray und Mods; Pfade werden in der
+  Oberfläche und in `settings.json` einheitlich mit Backslashes gespeichert
+  (Eingaben mit `/` werden normalisiert). Die Oberfläche bleibt auch bei
+  Windows-Dark-Mode hell und lesbar.
 - **Fenster**: mindestens 1000×700, frei größer ziehbar; die Galerie zeigt dann
   automatisch 4 (ab 1250 px) bzw. 5 (ab 1600 px) Karten pro Zeile.
 - **Selbstdiagnose**: `--selftest` prüft alle EA-Schnittstellen (Canary/Drift-Erkennung).
@@ -73,8 +79,9 @@ Die Release-EXE ist portabel (keine Runtime, kein WebView, Software-Rendering).
 4. Weitere Reiter: **Meine Sachen** (Verwalten, Backup, Verlauf), **Store**,
    **Mods** (lokaler Mod-Ordner) und **Fehler** (lokale Spielprotokolle).
 
-Tray-Pfad: `Dokumente\Electronic Arts\The Sims 4\Tray` (wird automatisch erkannt,
-inkl. OneDrive/Deutsch; in den Einstellungen änderbar).
+Tray-Pfad: `Dokumente\Electronic Arts\Die Sims 4\Tray` bzw.
+`The Sims 4\Tray` (wird automatisch erkannt, inkl. OneDrive und deutscher
+Ordnernamen; in den Einstellungen änderbar).
 
 ## CLI
 
