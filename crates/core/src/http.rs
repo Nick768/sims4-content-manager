@@ -107,6 +107,7 @@ impl HttpClient {
         };
         let status = resp.status();
         let ct = resp.content_type().to_string();
+        let final_url = resp.get_url().to_string();
         let mut body = Vec::new();
         resp.into_reader()
             .take(self.max_body as u64 + 1)
@@ -134,7 +135,7 @@ impl HttpClient {
             status,
             content_type: ct,
             body,
-            url: url.to_string(),
+            url: final_url,
         })
     }
 

@@ -67,7 +67,8 @@ Screenshots aus der Windows-Test-VM (Beispielinhalte/Testdaten):
 - **Fenster**: mindestens 1000×700, frei größer ziehbar; die Galerie zeigt dann
   automatisch 4 (ab 1250 px) bzw. 5 (ab 1600 px) Karten pro Zeile.
 - **Selbstdiagnose**: `--selftest` prüft alle EA-Schnittstellen (Canary/Drift-Erkennung).
-- **Update-Hinweis**: stiller Check gegen GitHub Releases, Button in den Einstellungen.
+- **Update-Hinweis**: stiller Check gegen die GitHub-Release-Seite (Web-Weiterleitung,
+  ohne API-Ratenlimit), Button in den Einstellungen.
 
 ## Benutzung (Windows)
 
