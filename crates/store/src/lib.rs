@@ -34,6 +34,8 @@ pub struct UpdateInfo {
     pub notes: String,
     pub published_at: Option<String>,
     pub is_newer: bool,
+    /// Direkter Download-Link zum Windows-Release-ZIP (falls ermittelbar).
+    pub asset_url: Option<String>,
 }
 
 pub fn pack_kind(pack_type: &str) -> &'static str {
@@ -299,6 +301,7 @@ pub fn check_update(http: &HttpClient, current_version: &str) -> Result<UpdateIn
                 url: "https://github.com/Nick768/sims4-content-manager/releases".into(),
                 notes: String::new(),
                 published_at: None,
+                asset_url: None,
             });
         }
         Err(e) => return Err(e),
@@ -325,22 +328,413 @@ pub fn check_update(http: &HttpClient, current_version: &str) -> Result<UpdateIn
             "GitHub-Release-Tag war leer",
         ));
     }
+    let base = repo_base_from_url(&resp.url)
+        .or_else(|| repo_base_from_url(update_url))
+        .unwrap_or_else(|| "https://github.com/Nick768/sims4-content-manager".to_string());
     let url = if resp.url.contains("/releases/tag/") {
         resp.url.clone()
     } else {
-        let base = update_url
-            .trim_end_matches('/')
-            .trim_end_matches("/latest")
-            .trim_end_matches("/latest/");
-        format!("{}/tag/{}", base, tag)
+        format!("{}/releases/tag/{}", base, tag)
     };
+    // Release-Seite: Changelog, Datum und Asset-Liste (best effort; ein
+    // fehlgeschlagener Detail-Abruf darf den Update-Check nicht kippen).
+    let mut page_body = resp.body.clone();
+    if release_notes_from_html(&page_body).is_none() && url != resp.url {
+        if let Ok(page) = http.get_with_headers(
+            &url,
+            Some("text/html,application/xhtml+xml"),
+            &[("Accept", "text/html,application/xhtml+xml")],
+        ) {
+            page_body = page.body;
+        }
+    }
+    let notes = release_notes_from_html(&page_body).unwrap_or_default();
+    let published_at = release_date_from_html(&page_body);
+    let asset_url = fetch_release_asset(http, &base, &tag, &version);
     Ok(UpdateInfo {
         is_newer: version_is_newer(&version, current_version),
         version,
         url,
-        notes: String::new(),
-        published_at: None,
+        notes,
+        published_at,
+        asset_url,
     })
+}
+
+fn repo_base_from_url(url: &str) -> Option<String> {
+    let idx = url.find("/releases")?;
+    let base = &url[..idx];
+    if base.starts_with("https://github.com/") {
+        Some(base.trim_end_matches('/').to_string())
+    } else {
+        None
+    }
+}
+
+fn fetch_release_asset(
+    http: &HttpClient,
+    repo_base: &str,
+    tag: &str,
+    version: &str,
+) -> Option<String> {
+    let assets_url = format!("{}/releases/expanded_assets/{}", repo_base, tag);
+    if let Ok(resp) = http.get_with_headers(
+        &assets_url,
+        Some("text/html,application/xhtml+xml"),
+        &[("Accept", "text/html,application/xhtml+xml")],
+    ) {
+        if let Some(url) = release_zip_from_html(&resp.body) {
+            if url.starts_with("http://") || url.starts_with("https://") {
+                return Some(url);
+            }
+            if url.starts_with("/releases/") {
+                return Some(format!("{}{}", repo_base, url));
+            }
+            if url.starts_with('/') {
+                return Some(format!("https://github.com{}", url));
+            }
+            if url.starts_with("http://") || url.starts_with("https://") {
+                return Some(url);
+            }
+            return Some(format!("{}/{}", repo_base, url));
+        }
+    }
+    Some(format!(
+        "{}/releases/download/{}/Sims4ContentManager-{}-windows.zip",
+        repo_base, tag, version
+    ))
+}
+
+/// Sucht in der GitHub-Asset-Liste den Windows-Release-ZIP-Link.
+fn release_zip_from_html(body: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(body);
+    let mut offset = 0usize;
+    const NEEDLE: &str = "/releases/download/";
+    while let Some(pos) = text[offset..].find(NEEDLE) {
+        let start = offset + pos;
+        let raw = text[start..]
+            .split(['"', '\'', '<', ' '])
+            .next()
+            .unwrap_or("");
+        let raw = raw.replace("&amp;", "&");
+        let lower = raw.to_ascii_lowercase();
+        if lower.ends_with(".zip") {
+            return Some(raw);
+        }
+        offset = start + NEEDLE.len();
+    }
+    None
+}
+
+/// Extrahiert die Release-Notes aus dem HTML der GitHub-Release-Seite.
+fn release_notes_from_html(body: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(body);
+    let marker = "data-test-selector=\"body-content\"";
+    if let Some(start) = text.find(marker) {
+        if let Some(rel_tag_end) = text[start..].find('>') {
+            let after_tag = start + rel_tag_end + 1;
+            let rest = &text[after_tag..];
+            let end = rest.find("</div>").unwrap_or(rest.len());
+            let html = &rest[..end];
+            let plain = html_to_text(html);
+            let trimmed = plain.trim().to_string();
+            if !trimmed.is_empty() {
+                return Some(trimmed);
+            }
+        }
+    }
+    // Fallback: og:description-Meta-Tag
+    let meta_idx = text.find("property=\"og:description\"")?;
+    let content_after = &text[meta_idx..];
+    let cstart = content_after.find("content=\"")? + "content=\"".len();
+    let cend = content_after[cstart..].find('"')? + cstart;
+    let fallback = html_to_text(&content_after[cstart..cend]);
+    let fb = fallback.trim().to_string();
+    if fb.is_empty() { None } else { Some(fb) }
+}
+
+fn release_date_from_html(body: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(body);
+    let idx = text.find("<relative-time")?;
+    let rest = &text[idx..];
+    let d = rest.find("datetime=\"")? + "datetime=\"".len();
+    let end = rest[d..].find('"')? + d;
+    let value = rest[d..end].trim();
+    if value.is_empty() { None } else { Some(value.to_string()) }
+}
+
+fn html_unescape(input: &str) -> String {
+    input
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&nbsp;", " ")
+}
+
+fn html_to_text(html: &str) -> String {
+    let mut out = String::new();
+    let mut rest = html;
+    let mut last_was_space = false;
+    let mut push_text = |segment: &str, out: &mut String, last_was_space: &mut bool| {
+        for ch in html_unescape(segment).chars() {
+            if ch == '\n' || ch == '\r' {
+                if !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                *last_was_space = false;
+            } else if ch.is_whitespace() {
+                if !*last_was_space && !out.ends_with('\n') {
+                    out.push(' ');
+                    *last_was_space = true;
+                }
+            } else {
+                out.push(ch);
+                *last_was_space = false;
+            }
+        }
+    };
+    while let Some(lt) = rest.find('<') {
+        push_text(&rest[..lt], &mut out, &mut last_was_space);
+        let after = &rest[lt + 1..];
+        let Some(gt) = after.find('>') else {
+            rest = "";
+            break;
+        };
+        let tag = after[..gt].trim().to_ascii_lowercase();
+        let name = tag
+            .trim_start_matches('/')
+            .split(|c: char| c.is_whitespace() || c == '/')
+            .next()
+            .unwrap_or("");
+        let block = matches!(
+            name,
+            "p" | "div" | "li" | "ul" | "ol" | "h1" | "h2" | "h3" | "h4" | "br" | "pre" | "code"
+        );
+        if block {
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            if !tag.starts_with('/') && name == "li" {
+                if !out.is_empty() && !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                out.push_str("• ");
+            }
+            last_was_space = false;
+        } else if !tag.starts_with('/') && name == "img" {
+            // ignore images
+        }
+        rest = &after[gt + 1..];
+    }
+    push_text(rest, &mut out, &mut last_was_space);
+    // Mehrfache Leerzeilen auf eine reduzieren.
+    let mut cleaned = String::new();
+    for line in out.lines() {
+        let l = line.trim();
+        if l.is_empty() && (cleaned.is_empty() || cleaned.ends_with("\n\n")) {
+            continue;
+        }
+        cleaned.push_str(l);
+        cleaned.push('\n');
+    }
+    cleaned.trim().to_string()
+}
+
+/// Lädt das Release-ZIP, extrahiert die Programme nach `staging_dir` und
+/// prüft, dass eine nutzbare Manager-Programmdatei enthalten ist.
+pub fn download_and_stage_update(
+    http: &HttpClient,
+    info: &UpdateInfo,
+    staging_dir: &Path,
+) -> Result<(), AppError> {
+    let asset_url = info.asset_url.as_deref().ok_or_else(|| {
+        AppError::new(
+            ErrorCode::Update,
+            "Für dieses Release wurde kein Download gefunden",
+            "Öffne die Release-Seite im Browser und lade die ZIP manuell herunter.",
+            "UpdateInfo enthielt keine asset_url",
+        )
+        .with_context("version", info.version.clone())
+    })?;
+    let resp = http
+        .get_with_headers(asset_url, Some("application/octet-stream"), &[])
+        .map_err(|e| {
+            e.with_context("asset_url", asset_url.to_string())
+                .with_context("version", info.version.clone())
+        })?;
+    let _ = fs::remove_dir_all(staging_dir);
+    fs::create_dir_all(staging_dir).map_err(|e| {
+        AppError::new(
+            ErrorCode::Update,
+            "Update-Ordner konnte nicht angelegt werden",
+            "Prüfe die Schreibrechte im Temp-Ordner.",
+            format!("create_dir_all({}): {e}", staging_dir.display()),
+        )
+    })?;
+    let cursor = std::io::Cursor::new(resp.body);
+    let mut archive = zip::ZipArchive::new(cursor).map_err(|e| {
+        AppError::new(
+            ErrorCode::Update,
+            "Das Update-ZIP ist beschädigt",
+            "Versuche es nochmal.",
+            format!("ZipArchive: {e}"),
+        )
+        .with_context("asset_url", asset_url.to_string())
+    })?;
+    let mut found_ui = false;
+    for i in 0..archive.len() {
+        let mut file = archive.by_index(i).map_err(|e| {
+            AppError::new(
+                ErrorCode::Update,
+                "Update-ZIP konnte nicht gelesen werden",
+                "Versuche es nochmal.",
+                format!("ZipArchive[{i}]: {e}"),
+            )
+        })?;
+        let Some(enclosed) = file.enclosed_name() else {
+            continue;
+        };
+        let Some(name) = enclosed.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let lower = name.to_ascii_lowercase();
+        let target_name = if lower == "sims4contentmanager.exe"
+            || lower == "sims4contentmanager"
+            || lower == "ui.bin"
+        {
+            found_ui = true;
+            "ui.bin"
+        } else if lower == "sims4cm.exe" || lower == "sims4cm" || lower == "cli.bin" {
+            "cli.bin"
+        } else {
+            continue;
+        };
+        let target = staging_dir.join(target_name);
+        let mut out = fs::File::create(&target).map_err(|e| {
+            AppError::new(
+                ErrorCode::Update,
+                "Update-Datei konnte nicht geschrieben werden",
+                "Prüfe den freien Speicherplatz.",
+                format!("create({}): {e}", target.display()),
+            )
+        })?;
+        std::io::copy(&mut file, &mut out).map_err(|e| {
+            AppError::new(
+                ErrorCode::Update,
+                "Update-Datei konnte nicht geschrieben werden",
+                "Prüfe den freien Speicherplatz.",
+                format!("copy({}): {e}", target.display()),
+            )
+        })?;
+    }
+    if !found_ui {
+        return Err(AppError::new(
+            ErrorCode::Update,
+            "Das Update-ZIP enthält keine passende Programmdatei",
+            "Öffne die Release-Seite im Browser.",
+            format!("ZIP ohne Manager-Programmdatei: {asset_url}"),
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdatePlan {
+    pub version: String,
+    pub staging_dir: PathBuf,
+    pub script_path: PathBuf,
+    pub install_dir: PathBuf,
+}
+
+/// Bereitet das Selbst-Update vor: ZIP laden/entpacken und ein Skript schreiben,
+/// das nach Beenden des aktuellen Prozesses die EXEs austauscht und neu startet.
+pub fn prepare_update(
+    http: &HttpClient,
+    info: &UpdateInfo,
+    current_exe: &Path,
+    pid: u32,
+) -> Result<UpdatePlan, AppError> {
+    let install_dir = current_exe
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| {
+            AppError::new(
+                ErrorCode::Update,
+                "Installationsordner nicht gefunden",
+                "Starte das Programm aus einem normalen Ordner.",
+                format!("current_exe ohne parent: {}", current_exe.display()),
+            )
+        })?;
+    let root = std::env::temp_dir().join(format!("Sims4ContentManager-update-{pid}"));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).map_err(|e| {
+        AppError::new(
+            ErrorCode::Update,
+            "Update-Ordner konnte nicht angelegt werden",
+            "Prüfe die Schreibrechte im Temp-Ordner.",
+            format!("create_dir_all({}): {e}", root.display()),
+        )
+    })?;
+    let staging_dir = root.join("files");
+    download_and_stage_update(http, info, &staging_dir)?;
+    let (script_path, script) = if cfg!(windows) {
+        (root.join("update.cmd"), windows_update_script(current_exe, &staging_dir, pid))
+    } else {
+        (root.join("update.sh"), unix_update_script(current_exe, &staging_dir, pid))
+    };
+    fs::write(&script_path, script).map_err(|e| {
+        AppError::new(
+            ErrorCode::Update,
+            "Update-Skript konnte nicht geschrieben werden",
+            "Prüfe die Schreibrechte im Temp-Ordner.",
+            format!("write({}): {e}", script_path.display()),
+        )
+    })?;
+    Ok(UpdatePlan {
+        version: info.version.clone(),
+        staging_dir,
+        script_path,
+        install_dir,
+    })
+}
+
+fn batch_escape(path: &Path) -> String {
+    path.display().to_string().replace('%', "%%")
+}
+
+fn windows_update_script(ui_path: &Path, staging_dir: &Path, pid: u32) -> String {
+    let src = batch_escape(staging_dir);
+    let ui = batch_escape(ui_path);
+    // Auch auf einem Nicht-Windows-Host testbar: Windows-Pfade werden am
+    // Backslash getrennt, unabhängig von der Pfadsemantik des Hosts.
+    let ui_str = ui_path.to_string_lossy();
+    let cli_path = if let Some((dir, _)) = ui_str.rsplit_once('\\') {
+        PathBuf::from(format!("{dir}\\sims4cm.exe"))
+    } else {
+        ui_path.with_file_name("sims4cm.exe")
+    };
+    let cli = batch_escape(&cli_path);
+    format!(
+        "@echo off\r\nsetlocal\r\nset \"PID={pid}\"\r\nset \"SRC={src}\"\r\nset \"UI={ui}\"\r\nset \"CLI={cli}\"\r\nset /a WAIT=0\r\n:wait\r\ntasklist /FI \"PID eq %PID%\" 2>nul | find \"%PID%\" >nul\r\nif errorlevel 1 goto replace\r\nset /a WAIT+=1\r\nif %WAIT% GEQ 150 goto replace\r\nping -n 2 127.0.0.1 >nul\r\ngoto wait\r\n:replace\r\nif exist \"%UI%.old\" del /f /q \"%UI%.old\" >nul 2>&1\r\nif exist \"%CLI%.old\" del /f /q \"%CLI%.old\" >nul 2>&1\r\nif exist \"%UI%\" move /y \"%UI%\" \"%UI%.old\" >nul\r\nif exist \"%CLI%\" move /y \"%CLI%\" \"%CLI%.old\" >nul\r\ncopy /y \"%SRC%\\ui.bin\" \"%UI%\" >nul\r\nif errorlevel 1 goto rollback\r\nif exist \"%SRC%\\cli.bin\" copy /y \"%SRC%\\cli.bin\" \"%CLI%\" >nul\r\nstart \"\" \"%UI%\"\r\ndel /f /q \"%UI%.old\" >nul 2>&1\r\ndel /f /q \"%CLI%.old\" >nul 2>&1\r\ngoto cleanup\r\n:rollback\r\nif exist \"%UI%.old\" move /y \"%UI%.old\" \"%UI%\" >nul 2>&1\r\nif exist \"%CLI%.old\" move /y \"%CLI%.old\" \"%CLI%\" >nul 2>&1\r\n:cleanup\r\ndel /f /q \"%SRC%\\*.*\" >nul 2>&1\r\nrmdir \"%SRC%\" >nul 2>&1\r\n(goto) 2>nul & del \"%~f0\"\r\n"
+    )
+}
+
+fn shell_quote(path: &Path) -> String {
+    format!("'{}'", path.display().to_string().replace('\'', "'\\''"))
+}
+
+fn unix_update_script(ui_path: &Path, staging_dir: &Path, pid: u32) -> String {
+    let install_dir = ui_path.parent().unwrap_or_else(|| Path::new("."));
+    let src = shell_quote(staging_dir);
+    let ui = shell_quote(ui_path);
+    let cli = shell_quote(&install_dir.join("sims4cm"));
+    format!(
+        "#!/bin/sh\nwhile kill -0 {pid} 2>/dev/null; do sleep 0.2; done\ncp -f {src}/ui.bin {ui} && chmod +x {ui} || exit 1\nif [ -f {src}/cli.bin ]; then cp -f {src}/cli.bin {cli} && chmod +x {cli}; fi\n{ui} >/dev/null 2>&1 &\nrm -rf {src}\nrm -f \"$0\"\n"
+    )
 }
 
 /// Extrahiert den Release-Tag aus der finalen Redirect-URL
@@ -719,6 +1113,47 @@ mod tests {
         assert_eq!(release_tag_from_url("https://github.com/Nick768/sims4-content-manager/releases"), None);
         let html = br#"<a href=\"/Nick768/sims4-content-manager/releases/tag/*name\">x</a><a href=\"/Nick768/sims4-content-manager/releases/tag/v0.2.0\">v</a>"#;
         assert_eq!(release_tag_from_html(html), Some("v0.2.0".to_string()));
+    }
+
+    #[test]
+    fn release_notes_and_asset_parsing() {
+        let html = br#"<div data-test-selector="body-content" class="markdown-body"><p>Neu &amp; besser</p><ul><li>Fix A</li><li>Fix B</li></ul></div>"#;
+        let notes = release_notes_from_html(html).unwrap();
+        assert!(notes.contains("Neu & besser"));
+        assert!(notes.contains("• Fix A"));
+        assert!(notes.contains("• Fix B"));
+        let assets = br#"<a href="/Nick768/sims4-content-manager/releases/download/v0.3.0/Sims4ContentManager-0.3.0-windows.zip">zip</a>"#;
+        let href = release_zip_from_html(assets).unwrap();
+        assert!(href.ends_with("Sims4ContentManager-0.3.0-windows.zip"));
+        let meta = br#"<meta property="og:description" content="Nur ein Fallback">"#;
+        assert_eq!(release_notes_from_html(meta).as_deref(), Some("Nur ein Fallback"));
+    }
+
+    #[test]
+    fn update_helpers_are_safe() {
+        let ui = Path::new(r"D:\Portable Apps\Sims 4 Manager\MeinSimsTool.exe");
+        let script = windows_update_script(ui, Path::new(r"C:\Temp\update\files"), 4242);
+        assert!(script.contains("set \"UI=D:\\Portable Apps\\Sims 4 Manager\\MeinSimsTool.exe\""));
+        assert!(script.contains("set \"CLI=D:\\Portable Apps\\Sims 4 Manager\\sims4cm.exe\""));
+        assert!(script.contains("copy /y \"%SRC%\\ui.bin\" \"%UI%\""));
+        assert!(script.contains("tasklist /FI \"PID eq %PID%\""));
+        assert!(script.contains("start \"\" \"%UI%\""));
+        assert!(script.contains("move /y"));
+        assert!(script.contains("rollback"));
+        assert!(!script.contains("Nico"));
+
+        let unix = unix_update_script(
+            Path::new("/opt/sims manager/MeinSimsTool"),
+            Path::new("/tmp/update files"),
+            4242,
+        );
+        assert!(unix.contains("cp -f '/tmp/update files'/ui.bin '/opt/sims manager/MeinSimsTool'"));
+        assert!(unix.contains("'/opt/sims manager/sims4cm'"));
+        assert!(unix.contains("'/opt/sims manager/MeinSimsTool' >/dev/null 2>&1 &"));
+        assert_eq!(
+            repo_base_from_url("https://github.com/Nick768/sims4-content-manager/releases/tag/v0.2.1"),
+            Some("https://github.com/Nick768/sims4-content-manager".to_string())
+        );
     }
 
     #[test]

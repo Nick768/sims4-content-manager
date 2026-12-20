@@ -10,7 +10,7 @@ use sims4cm_diagnostics::{LogAnalysis, ModScan};
 use sims4cm_core::settings::AppSettings;
 use sims4cm_gallery::models::{GalleryFilters, GallerySummary};
 use sims4cm_gallery::tray::uuid2guid;
-use sims4cm_store::open_url;
+use sims4cm_store::{open_url, UpdateInfo, UpdatePlan};
 use sims4cm_tray::{ContentEntry, DuplicateGroup, HistoryEntry, ValidationReport};
 use slint::{Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
@@ -86,12 +86,14 @@ struct State {
     last_detail_slug: Option<String>,
     detail_slug: String,
     detail_images: Vec<String>,
+    detail_gallery_model: Option<Rc<VecModel<slint::Image>>>,
     detail_required_packs: Vec<ReqPack>,
     detail_missing_packs: Vec<ReqPack>,
     pending_download: Option<PendingDownload>,
     pack_queue: VecDeque<ReqPack>,
     pack_total: usize,
     update_checked_this_session: bool,
+    latest_update: Option<UpdateInfo>,
     dup_keys_all: Vec<String>,
     // Mods
     mods_dir: Option<PathBuf>,
@@ -142,6 +144,7 @@ impl State {
             last_search_cmd: None,
             last_detail_slug: None,
             detail_images: Vec::new(),
+            detail_gallery_model: None,
             detail_slug: String::new(),
             detail_required_packs: Vec::new(),
             detail_missing_packs: Vec::new(),
@@ -149,6 +152,7 @@ impl State {
             pack_queue: VecDeque::new(),
             pack_total: 0,
             update_checked_this_session: false,
+            latest_update: None,
             dup_keys_all: Vec::new(),
             mods_dir,
             mods: None,
@@ -495,6 +499,30 @@ fn format_ts(ts: i64) -> String {
     )
 }
 
+/// Startet das vorbereitete Update-Skript losgelöst vom UI-Prozess; der
+/// Aufrufer beendet danach den aktuellen Prozess, damit das Skript die EXE
+/// austauschen kann.
+fn spawn_update_script(plan: &UpdatePlan) {
+    let _ = &plan.staging_dir;
+    let _ = &plan.install_dir;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = std::process::Command::new("cmd")
+            .arg("/C")
+            .arg(&plan.script_path)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("sh")
+            .arg(&plan.script_path)
+            .spawn();
+    }
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--selftest") {
@@ -532,6 +560,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     let paths = AppPaths::resolve();
     let _ = paths.ensure_dirs();
+    sims4cm_core::logging::install_panic_logger(&paths.logs_dir);
     let (tx, rx): (Sender<(u64, Cmd)>, Receiver<Event>) = worker::spawn(paths.clone());
     let st = Rc::new(RefCell::new(State::new(paths.clone(), tx)));
 
@@ -740,6 +769,10 @@ fn handle_event(ui: &App, st_rc: &Rc<RefCell<State>>, ev: Event) {
                 ui.set_store_status(error.title.clone().into());
             }
             st.last_error_text = error.report_text();
+            if kind == 5 {
+                ui.set_update_installing(false);
+                ui.set_update_status(format!("Update fehlgeschlagen: {}", error.title).into());
+            }
             match kind {
                 // Hintergrundaufgaben (Auto-Update, Startdiagnose) nicht als Modal stören.
                 0 => {
@@ -1231,6 +1264,7 @@ fn handle_payload(ui: &App, st: &mut State, kind: u64, payload: Payload) {
                 .unwrap_or(0);
             st.settings.last_update_check = Some(now);
             let _ = st.settings.save(&st.paths.settings_file);
+            ui.set_update_installing(false);
             if info.is_newer
                 && st.settings.skipped_update_version.as_deref() != Some(info.version.as_str())
             {
@@ -1243,22 +1277,32 @@ fn handle_payload(ui: &App, st: &mut State, kind: u64, payload: Payload) {
                     .into(),
                 );
                 ui.set_update_url(info.url.clone().into());
+                ui.set_update_version(info.version.clone().into());
+                ui.set_update_notes(info.notes.clone().into());
                 ui.set_update_available(true);
+                st.latest_update = Some(info);
             } else {
                 ui.set_update_status("Deine Version ist aktuell.".into());
                 ui.set_update_available(false);
+                ui.set_update_version("".into());
+                ui.set_update_notes("".into());
+                st.latest_update = None;
             }
+        }
+        Payload::UpdateReady(plan) => {
+            spawn_update_script(&plan);
+            ui.set_update_status("Update wird installiert – das Fenster wird neu gestartet …".into());
+            std::process::exit(0);
         }
         Payload::Image { key, path } => {
             if let Some(p) = path {
                 let src = image_src(&p);
                 let img = slint_image(&src);
                 if let Some(idx) = st.detail_images.iter().position(|u| u == &key) {
-                    match idx {
-                        0 => ui.set_detail_image1(img.clone()),
-                        1 => ui.set_detail_image2(img.clone()),
-                        2 => ui.set_detail_image3(img.clone()),
-                        _ => {}
+                    if let Some(model) = &st.detail_gallery_model {
+                        if idx < model.row_count() {
+                            model.set_row_data(idx, img.clone());
+                        }
                     }
                 }
                 let mut card_changed = false;
@@ -1602,9 +1646,11 @@ fn apply_detail(
     );
     // Detail-Bilder werden asynchron geladen und über Payload::Image gesetzt.
     st.detail_images = detail.images.clone();
-    ui.set_detail_image1(slint::Image::default());
-    ui.set_detail_image2(slint::Image::default());
-    ui.set_detail_image3(slint::Image::default());
+    let gallery: Vec<slint::Image> = vec![slint::Image::default(); detail.images.len()];
+    let model = Rc::new(VecModel::from(gallery));
+    ui.set_detail_gallery(ModelRc::new(model.clone()));
+    ui.set_detail_image_index(0);
+    st.detail_gallery_model = Some(model);
     st.detail_required_packs = detail
         .required_packs
         .iter()
@@ -1932,9 +1978,10 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
                 ui.set_detail_kind(card.kind.clone());
                 ui.set_detail_description("Wird geladen …".into());
                 ui.set_detail_meta(card.meta.clone());
-                ui.set_detail_image1(card.thumb.clone());
-                ui.set_detail_image2(slint::Image::default());
-                ui.set_detail_image3(slint::Image::default());
+                let initial = Rc::new(VecModel::from(vec![card.thumb.clone()]));
+                ui.set_detail_gallery(ModelRc::new(initial.clone()));
+                ui.set_detail_image_index(0);
+                s.detail_gallery_model = Some(initial);
                 ui.set_detail_packs(ModelRc::new(VecModel::from(Vec::<PackItem>::new())));
                 ui.set_detail_installed(card.installed);
                 ui.set_detail_download_label(
@@ -1962,6 +2009,45 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
         let w = ui.as_weak();
         ui.on_close_detail(move || {
             w.upgrade().unwrap().set_show_detail(false);
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let st = st.clone();
+        ui.on_detail_prev(move || {
+            let ui = w.upgrade().unwrap();
+            let s = st.borrow();
+            let n = s.detail_images.len() as i32;
+            if n == 0 {
+                return;
+            }
+            let cur = ui.get_detail_image_index();
+            ui.set_detail_image_index((cur - 1).rem_euclid(n));
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let st = st.clone();
+        ui.on_detail_next(move || {
+            let ui = w.upgrade().unwrap();
+            let s = st.borrow();
+            let n = s.detail_images.len() as i32;
+            if n == 0 {
+                return;
+            }
+            let cur = ui.get_detail_image_index();
+            ui.set_detail_image_index((cur + 1).rem_euclid(n));
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let st = st.clone();
+        ui.on_detail_select_image(move |idx| {
+            let ui = w.upgrade().unwrap();
+            let s = st.borrow();
+            if idx >= 0 && (idx as usize) < s.detail_images.len() {
+                ui.set_detail_image_index(idx);
+            }
         });
     }
     {
@@ -2994,7 +3080,30 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
             let ui = w.upgrade().unwrap();
             let mut s = st.borrow_mut();
             ui.set_update_status("Suche nach Updates …".into());
+            ui.set_update_installing(false);
             s.send(Cmd::CheckUpdate);
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let st = st.clone();
+        ui.on_install_update(move || {
+            let ui = w.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            let Some(info) = s.latest_update.clone() else {
+                return;
+            };
+            ui.set_update_installing(true);
+            ui.set_update_status("Update wird heruntergeladen und vorbereitet …".into());
+            let id = s.send(Cmd::InstallUpdate(info));
+            s.pending.insert(id, 5);
+        });
+    }
+    {
+        let w = ui.as_weak();
+        ui.on_open_repo(move || {
+            let _ = w.upgrade();
+            let _ = open_url("https://github.com/Nick768/sims4-content-manager");
         });
     }
     {

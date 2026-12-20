@@ -106,12 +106,146 @@ pub fn base_name(author: &str, item_type: u32, title: &str, slug: &str) -> Strin
 }
 
 pub fn exchange_type_from_str(t: &str) -> u32 {
-    match t {
-        "EXCHANGE_HOUSEHOLD" => EXCHANGE_HOUSEHOLD,
-        "EXCHANGE_BLUEPRINT" => EXCHANGE_BLUEPRINT,
-        "EXCHANGE_ROOM" => EXCHANGE_ROOM,
+    match t.to_ascii_lowercase().as_str() {
+        "exchange_household" | "household" => EXCHANGE_HOUSEHOLD,
+        "exchange_blueprint" | "lot" | "blueprint" => EXCHANGE_BLUEPRINT,
+        "exchange_room" | "room" => EXCHANGE_ROOM,
         _ => EXCHANGE_BLUEPRINT,
     }
+}
+
+fn exchange_type_from_value(v: &Value) -> Option<u32> {
+    if let Some(n) = v.as_u64() {
+        return match n {
+            1 => Some(EXCHANGE_HOUSEHOLD),
+            2 => Some(EXCHANGE_BLUEPRINT),
+            3 => Some(EXCHANGE_ROOM),
+            _ => None,
+        };
+    }
+    v.as_str().map(exchange_type_from_str)
+}
+
+fn num_value(v: Option<&Value>) -> Option<u64> {
+    match v? {
+        Value::Number(n) => n.as_u64(),
+        Value::String(s) => s.trim().parse::<u64>().ok(),
+        _ => None,
+    }
+}
+
+/// Baut aus den Drop-API-Detaildaten ein minimales Legacy-Metadaten-JSON,
+/// falls die alte `thesims-api.ea.com`-Schnittstelle nicht erreichbar ist.
+/// Alle Felder sind optional; fehlende Werte werden weggelassen.
+pub fn legacy_from_detail(detail: &serde_json::Value, slug: &str) -> Value {
+    let item_type = match detail.get("type").and_then(|v| v.as_str()) {
+        Some("household") => EXCHANGE_HOUSEHOLD,
+        Some("room") => EXCHANGE_ROOM,
+        _ => EXCHANGE_BLUEPRINT,
+    };
+    let mut root = serde_json::Map::new();
+    root.insert("type".into(), Value::from(item_type));
+    root.insert("remoteId".into(), Value::from(slug));
+    root.insert(
+        "name".into(),
+        Value::from(detail.get("name").and_then(|v| v.as_str()).unwrap_or("unknown")),
+    );
+    if let Some(desc) = detail.get("description").and_then(|v| v.as_str()) {
+        root.insert("description".into(), Value::from(desc));
+    }
+    if let Some(creator) = detail.get("creator") {
+        if let Some(name) = creator.get("username").and_then(|v| v.as_str()) {
+            root.insert("creatorName".into(), Value::from(name));
+            root.insert("modifierName".into(), Value::from(name));
+        }
+        if let Some(id) = creator.get("id").and_then(|v| v.as_str()) {
+            if !id.is_empty() {
+                root.insert("creatorId".into(), Value::from(id));
+            }
+        }
+    }
+    if let Some(n) = num_value(detail.get("downloadsCount")) {
+        root.insert("downloads".into(), Value::from(n));
+    }
+    if let Some(n) = num_value(detail.get("favouritesCount")) {
+        root.insert("favorites".into(), Value::from(n));
+    }
+    let td = detail.get("typeDetails").cloned().unwrap_or(Value::Null);
+    let mut metadata = serde_json::Map::new();
+    match item_type {
+        EXCHANGE_HOUSEHOLD => {
+            let members = td
+                .get("members")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let mut sims = Vec::new();
+            for m in &members {
+                let mut sim = serde_json::Map::new();
+                if let Some(v) = m.get("firstName").and_then(|v| v.as_str()) {
+                    sim.insert("first_name".into(), Value::from(v));
+                }
+                if let Some(v) = m.get("lastName").and_then(|v| v.as_str()) {
+                    sim.insert("last_name".into(), Value::from(v));
+                }
+                if let Some(v) = num_value(m.get("age")) {
+                    sim.insert("age".into(), Value::from(v));
+                }
+                sims.push(Value::Object(sim));
+            }
+            let mut hh = serde_json::Map::new();
+            hh.insert("family_size".into(), Value::from(sims.len().max(1) as u64));
+            if !sims.is_empty() {
+                hh.insert("sim_data".into(), Value::Array(sims));
+            }
+            metadata.insert("hh_metadata".into(), Value::Object(hh));
+        }
+        EXCHANGE_ROOM => {
+            let mut ro = serde_json::Map::new();
+            if let Some(id) = num_value(td.get("roomType").and_then(|v| v.get("id"))) {
+                ro.insert("room_type".into(), Value::from(id));
+            }
+            for (src, dst) in [
+                ("sizeX", "size_x"),
+                ("sizeZ", "size_z"),
+                ("priceValue", "price_value"),
+            ] {
+                if let Some(n) = num_value(td.get(src)) {
+                    ro.insert(dst.into(), Value::from(n));
+                }
+            }
+            metadata.insert("ro_metadata".into(), Value::Object(ro));
+        }
+        _ => {
+            let mut bp = serde_json::Map::new();
+            if let Some(id) = num_value(td.get("lotType").and_then(|v| v.get("id"))) {
+                bp.insert("venue_type".into(), Value::from(id));
+            }
+            for (src, dst) in [
+                ("sizeX", "size_x"),
+                ("sizeZ", "size_z"),
+                ("priceValue", "price_value"),
+                ("bedroomsCount", "num_bedrooms"),
+                ("bathsCount", "num_bathrooms"),
+            ] {
+                if let Some(n) = num_value(td.get(src)) {
+                    bp.insert(dst.into(), Value::from(n));
+                }
+            }
+            let thumbs = detail
+                .get("images")
+                .and_then(|v| v.as_array())
+                .map(|a| a.len())
+                .unwrap_or(1)
+                .max(1);
+            bp.insert("num_thumbnails".into(), Value::from(thumbs as u64));
+            metadata.insert("bp_metadata".into(), Value::Object(bp));
+        }
+    }
+    if !metadata.is_empty() {
+        root.insert("metadata".into(), Value::Object(metadata));
+    }
+    Value::Object(root)
 }
 
 #[derive(Debug, Clone)]
@@ -136,8 +270,7 @@ pub fn prepare_tray(schema: &Schema, legacy: &Value) -> Result<PreparedTray, App
     })?;
     let item_type = obj
         .get("type")
-        .and_then(|v| v.as_str())
-        .map(exchange_type_from_str)
+        .and_then(exchange_type_from_value)
         .unwrap_or(EXCHANGE_HOUSEHOLD);
     let id = random_id();
     let title = obj
@@ -252,5 +385,54 @@ mod tests {
             "0x00000002!0x0000000000001234.jpg"
         );
         assert_eq!(safe_name("Bunny Karli!"), "Bunny_Karli");
+    }
+
+    #[test]
+    fn fallback_detail_builds_tray_metadata_for_all_types() {
+        let s = crate::schema::schema();
+        let cases = [
+            (
+                serde_json::json!({
+                    "type": "lot",
+                    "name": "Weihnachtshaus",
+                    "creator": {"id": "1020188036695", "username": "Rosabella310"},
+                    "downloadsCount": 1,
+                    "favouritesCount": 2,
+                    "images": ["a", "b", "c"],
+                    "typeDetails": {"lotType": {"id": "28614"}, "sizeX": 50, "sizeZ": 40, "priceValue": 37434, "bedroomsCount": 2, "bathsCount": 1}
+                }),
+                EXCHANGE_BLUEPRINT,
+            ),
+            (
+                serde_json::json!({
+                    "type": "room",
+                    "name": "Schlafzimmer",
+                    "images": ["a", "b"],
+                    "typeDetails": {"roomType": {"id": "270"}, "sizeX": 7, "sizeZ": 2, "priceValue": 5502}
+                }),
+                EXCHANGE_ROOM,
+            ),
+            (
+                serde_json::json!({
+                    "type": "household",
+                    "name": "Weihnachten",
+                    "images": ["a", "b"],
+                    "typeDetails": {"members": [{"firstName": "Margot", "lastName": "Stein", "age": 8}, {"firstName": "Max", "lastName": "Stein", "age": 8}]}
+                }),
+                EXCHANGE_HOUSEHOLD,
+            ),
+        ];
+        for (detail, expected) in cases {
+            let legacy = legacy_from_detail(&detail, "TEd2YWs+R1WKGfwOMnnajA==");
+            let prepared = prepare_tray(s, &legacy).expect("fallback tray metadata encodes");
+            assert_eq!(prepared.item_type, expected);
+            assert!(prepared.tray_bytes.len() > 8);
+            if expected == EXCHANGE_BLUEPRINT {
+                assert_eq!(prepared.additional, 2);
+            }
+            if expected == EXCHANGE_HOUSEHOLD {
+                assert_eq!(prepared.additional, 2);
+            }
+        }
     }
 }

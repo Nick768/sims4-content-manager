@@ -450,7 +450,7 @@ export component App inherits Window {
     in-out property <int> status-kind: 0; // 0 ok, 1 fehler, 2 info
     in-out property <string> game-version-text: "Spielversion wird geprüft …";
     in-out property <string> tray-status-text: "Sims-4-Ordner wird geprüft …";
-    in-out property <string> app-version: "0.2.1";
+    in-out property <string> app-version: "0.2.2";
     in-out property <bool> tray-found: true;
     in-out property <bool> game-found: false;
     in-out property <bool> game-exe-found: false;
@@ -474,9 +474,8 @@ export component App inherits Window {
     in-out property <string> detail-kind;
     in-out property <string> detail-description;
     in-out property <string> detail-meta;
-    in-out property <image> detail-image1;
-    in-out property <image> detail-image2;
-    in-out property <image> detail-image3;
+    in-out property <[image]> detail-gallery;
+    in-out property <int> detail-image-index: 0;
     in-out property <[PackItem]> detail-packs;
     in-out property <bool> detail-installed: false;
     in-out property <string> detail-download-label: "Herunterladen";
@@ -576,6 +575,9 @@ export component App inherits Window {
     in-out property <string> update-status: "";
     in-out property <string> update-url: "";
     in-out property <bool> update-available: false;
+    in-out property <string> update-version: "";
+    in-out property <string> update-notes: "";
+    in-out property <bool> update-installing: false;
 
     callback nav(int);
     callback width-changed(int);
@@ -651,6 +653,9 @@ export component App inherits Window {
     callback store-confirm-install();
     callback store-cancel-install();
     callback store-close();
+    callback detail-prev();
+    callback detail-next();
+    callback detail-select-image(int);
     callback dependency-install-all();
     callback dependency-content-only();
     callback dependency-cancel();
@@ -661,6 +666,8 @@ export component App inherits Window {
     callback settings-save();
     callback settings-check-update();
     callback open-update-url();
+    callback install-update();
+    callback open-repo();
     callback settings-open-logs();
     callback drop-file(string);
 
@@ -1226,11 +1233,41 @@ export component App inherits Window {
                         VerticalLayout {
                             padding: 18px; spacing: 10px;
                             Text { text: "Updates"; font-size: 20px; font-weight: 700; color: Theme.ink; }
-                            Text { text: "Version " + root.app-version + " · " + root.update-status; font-size: 15px; color: Theme.muted; wrap: word-wrap; }
+                            Text { text: "Version " + root.app-version + " · " + root.update-status; font-size: 15px; color: Theme.muted; wrap: word-wrap; width: parent.width; }
+                            if root.update-available : Rectangle {
+                                border-radius: 12px; background: Theme.bg; border-width: 1px; border-color: Theme.border;
+                                clip: true;
+                                VerticalLayout {
+                                    padding: 14px; spacing: 8px;
+                                    Text {
+                                        text: "Neu in Version " + root.update-version;
+                                        font-size: 16px; font-weight: 700; color: Theme.ink;
+                                    }
+                                    ScrollView {
+                                        height: 130px;
+                                        content-width: self.width;
+                                        vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                                        VerticalLayout {
+                                            width: parent.width;
+                                            Text {
+                                                text: root.update-notes == "" ? "Keine Release-Notes veröffentlicht." : root.update-notes;
+                                                font-size: 14px; color: Theme.ink; wrap: word-wrap; width: parent.width;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             HorizontalLayout {
                                 spacing: 10px;
-                                AppButton { label: "Nach Updates suchen"; clicked => { root.settings-check-update(); } }
-                                if root.update-available : AppButton { label: "Im Browser öffnen"; primary: true; clicked => { root.open-update-url(); } }
+                                AppButton { label: "Nach Updates suchen"; enabled: !root.update-installing; clicked => { root.settings-check-update(); } }
+                                if root.update-available : AppButton {
+                                    label: root.update-installing ? "Wird installiert …" : "Jetzt aktualisieren";
+                                    enabled: !root.update-installing;
+                                    primary: true;
+                                    clicked => { root.install-update(); }
+                                }
+                                if root.update-available : AppButton { label: "Im Browser öffnen"; clicked => { root.open-update-url(); } }
+                                AppButton { label: "GitHub-Repository öffnen"; clicked => { root.open-repo(); } }
                             }
                         }
                     }
@@ -1501,6 +1538,8 @@ export component App inherits Window {
             border-radius: 20px;
             background: Theme.panel;
             clip: true;
+            // Klicks im Popup abfangen, damit der Hintergrund nicht schließt.
+            TouchArea { x: 0px; y: 0px; width: 100%; height: 100%; }
 
             VerticalLayout {
                 padding: 20px;
@@ -1525,24 +1564,75 @@ export component App inherits Window {
                             border-radius: 16px;
                             clip: true;
                             background: #e9e1d1;
-                            if root.detail-image1.width > 0 : Image {
-                                source: root.detail-image1;
+                            if root.detail-gallery.length > 0
+                                && root.detail-image-index >= 0
+                                && root.detail-image-index < root.detail-gallery.length
+                                && root.detail-gallery[root.detail-image-index].width > 0 : Image {
+                                source: root.detail-gallery[root.detail-image-index];
                                 width: 100%; height: 100%; image-fit: contain;
                             }
-                            if root.detail-image1.width == 0 : Text {
-                                text: "Vorschaubild wird geladen …";
+                            if root.detail-gallery.length == 0
+                                || root.detail-image-index < 0
+                                || root.detail-image-index >= root.detail-gallery.length
+                                || root.detail-gallery[root.detail-image-index].width == 0 : Text {
+                                text: root.detail-gallery.length == 0 ? "Kein Vorschaubild vorhanden" : "Vorschaubild wird geladen …";
                                 font-size: 17px; color: #8e8372;
                                 horizontal-alignment: center; vertical-alignment: center;
                                 width: 100%; height: 100%;
                             }
+                            TouchArea {
+                                x: 0px; y: 0px; width: 100%; height: 100%;
+                                clicked => {
+                                    if root.detail-gallery.length > 1 {
+                                        root.detail-next();
+                                    }
+                                }
+                            }
+                            if root.detail-gallery.length > 1 : Rectangle {
+                                x: 12px; y: (parent.height - self.height) / 2;
+                                width: 44px; height: 64px; border-radius: 22px;
+                                background: #ffffffcc;
+                                Text { text: "‹"; font-size: 34px; font-weight: 800; color: Theme.ink; horizontal-alignment: center; vertical-alignment: center; width: 100%; height: 100%; }
+                                TouchArea { x: 0px; y: 0px; width: 100%; height: 100%; clicked => { root.detail-prev(); } }
+                            }
+                            if root.detail-gallery.length > 1 : Rectangle {
+                                x: parent.width - self.width - 12px; y: (parent.height - self.height) / 2;
+                                width: 44px; height: 64px; border-radius: 22px;
+                                background: #ffffffcc;
+                                Text { text: "›"; font-size: 34px; font-weight: 800; color: Theme.ink; horizontal-alignment: center; vertical-alignment: center; width: 100%; height: 100%; }
+                                TouchArea { x: 0px; y: 0px; width: 100%; height: 100%; clicked => { root.detail-next(); } }
+                            }
+                            if root.detail-gallery.length > 1 : Rectangle {
+                                x: parent.width - self.width - 12px; y: parent.height - self.height - 12px;
+                                width: 76px; height: 30px; border-radius: 15px;
+                                background: #000000aa;
+                                Text {
+                                    text: (root.detail-image-index + 1) + " / " + root.detail-gallery.length;
+                                    font-size: 13px; font-weight: 600; color: #ffffff;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                    width: 100%; height: 100%;
+                                }
+                            }
                         }
 
-                        HorizontalLayout {
-                            spacing: 12px;
-                            height: 116px;
-                            if root.detail-image2.width > 0 : Thumb { image: root.detail-image2; width: 180px; height: 112px; }
-                            if root.detail-image3.width > 0 : Thumb { image: root.detail-image3; width: 180px; height: 112px; }
-                            Rectangle { horizontal-stretch: 1; background: Colors.transparent; }
+                        if root.detail-gallery.length > 0 : ScrollView {
+                            height: 108px;
+                            vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+                            horizontal-scrollbar-policy: ScrollBarPolicy.as-needed;
+                            content-width: self.width;
+                            HorizontalLayout {
+                                spacing: 10px;
+                                height: 92px;
+                                for img[idx] in root.detail-gallery : Rectangle {
+                                    width: 146px; height: 92px;
+                                    border-radius: 12px;
+                                    border-width: idx == root.detail-image-index ? 3px : 1px;
+                                    border-color: idx == root.detail-image-index ? Theme.green : Theme.border;
+                                    clip: true;
+                                    Thumb { image: img; width: 100%; height: 100%; placeholder: ""; }
+                                    TouchArea { x: 0px; y: 0px; width: 100%; height: 100%; clicked => { root.detail-select-image(idx); } }
+                                }
+                            }
                         }
 
                         Text { text: "von " + root.detail-creator + " · " + root.detail-kind + " · " + root.detail-meta; font-size: 15px; color: Theme.muted; wrap: word-wrap; }
@@ -1698,24 +1788,31 @@ export component App inherits Window {
         x: 0px; y: 0px; width: root.width; height: root.height; background: #00000099; z: 35;
         TouchArea { x: 0px; y: 0px; width: 100%; height: 100%; clicked => { root.close-error(); } }
         Rectangle {
-            x: (parent.width - 700px) / 2; y: (parent.height - 470px) / 2;
-            width: 700px; height: 470px;
-            border-radius: 20px; background: Theme.panel;
+            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+            width: min(860px, parent.width - 60px);
+            height: min(640px, parent.height - 50px);
+            border-radius: 20px; background: Theme.panel; clip: true;
+            TouchArea { x: 0px; y: 0px; width: 100%; height: 100%; }
             VerticalLayout {
                 padding: 24px; spacing: 12px;
                 HorizontalLayout {
-                    spacing: 12px; height: 44px;
-                    Text { text: "⚠ " + root.error-title; font-size: 23px; font-weight: 800; color: Theme.red; horizontal-stretch: 1; vertical-alignment: center; wrap: word-wrap; max-height: 50px; overflow: elide; }
+                    spacing: 12px;
+                    Text { text: "⚠ " + root.error-title; font-size: 23px; font-weight: 800; color: Theme.red; horizontal-stretch: 1; vertical-alignment: center; wrap: word-wrap; }
                     AppButton { label: "Schließen"; compact: true; clicked => { root.close-error(); } }
                 }
-                Text { text: root.error-action; font-size: 18px; color: Theme.ink; wrap: word-wrap; max-height: 80px; overflow: elide; }
+                Text { text: root.error-action; font-size: 18px; color: Theme.ink; wrap: word-wrap; width: parent.width; }
                 Rectangle {
                     vertical-stretch: 1;
                     border-radius: 10px; background: #f7f3ec; border-width: 1px; border-color: Theme.border;
+                    clip: true;
                     ScrollView {
                         content-width: self.width;
                         vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
-                        Text { text: root.error-detail; font-size: 14px; color: Theme.muted; wrap: word-wrap; padding: 12px; }
+                        VerticalLayout {
+                            padding: 12px;
+                            width: parent.width;
+                            Text { text: root.error-detail; font-size: 14px; color: Theme.muted; wrap: word-wrap; width: parent.width; }
+                        }
                     }
                 }
                 Text { text: "Code " + root.error-code + " · Bericht " + root.error-report-id; font-size: 13px; color: Theme.muted; }
@@ -1959,19 +2056,23 @@ export component App inherits Window {
         x: 0px; y: 0px; width: root.width; height: root.height; background: #00000088; z: 26;
         TouchArea { x: 0px; y: 0px; width: 100%; height: 100%; clicked => { root.logs-close-detail(); } }
         Rectangle {
-            x: (parent.width - 780px) / 2; y: (parent.height - 600px) / 2;
-            width: 780px; height: 600px; border-radius: 18px; background: Theme.panel;
+            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+            width: min(920px, parent.width - 60px);
+            height: min(700px, parent.height - 50px);
+            border-radius: 18px; background: Theme.panel; clip: true;
+            TouchArea { x: 0px; y: 0px; width: 100%; height: 100%; }
             VerticalLayout {
                 padding: 22px; spacing: 10px;
                 HorizontalLayout {
                     spacing: 10px;
                     Text { text: root.log-detail-title; font-size: 22px; font-weight: 800; color: Theme.ink; horizontal-stretch: 1; overflow: elide; }
+                    AppButton { label: "📋 Details kopieren"; compact: true; clicked => { root.copy-report(root.log-detail-details); } }
                     AppButton { label: "Schließen"; compact: true; clicked => { root.logs-close-detail(); } }
                 }
-                Text { text: root.log-detail-summary; font-size: 15px; color: Theme.ink; wrap: word-wrap; }
-                Text { text: root.log-detail-suspected; font-size: 15px; font-weight: 700; color: root.log-detail-suspected == "" ? Theme.muted : Theme.red; wrap: word-wrap; }
-                Text { text: root.log-detail-missing; font-size: 15px; font-weight: 700; color: root.log-detail-missing == "" ? Theme.muted : Theme.amber; wrap: word-wrap; }
-                if root.log-detail-correlation != "" : Text { text: "Möglicher Zusammenhang: " + root.log-detail-correlation; font-size: 14px; font-weight: 600; color: Theme.amber; wrap: word-wrap; }
+                Text { text: root.log-detail-summary; font-size: 15px; color: Theme.ink; wrap: word-wrap; width: parent.width; }
+                Text { text: root.log-detail-suspected; font-size: 15px; font-weight: 700; color: root.log-detail-suspected == "" ? Theme.muted : Theme.red; wrap: word-wrap; width: parent.width; }
+                Text { text: root.log-detail-missing; font-size: 15px; font-weight: 700; color: root.log-detail-missing == "" ? Theme.muted : Theme.amber; wrap: word-wrap; width: parent.width; }
+                if root.log-detail-correlation != "" : Text { text: "Möglicher Zusammenhang: " + root.log-detail-correlation; font-size: 14px; font-weight: 600; color: Theme.amber; wrap: word-wrap; width: parent.width; }
                 Rectangle {
                     vertical-stretch: 1;
                     border-radius: 12px;
@@ -1980,8 +2081,13 @@ export component App inherits Window {
                     border-color: Theme.border;
                     clip: true;
                     ScrollView {
-                        viewport-width: parent.width;
-                        Text { text: root.log-detail-details; font-size: 13px; color: Theme.ink; wrap: word-wrap; padding: 12px; }
+                        content-width: self.width;
+                        vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+                        VerticalLayout {
+                            padding: 12px;
+                            width: parent.width;
+                            Text { text: root.log-detail-details; font-size: 13px; color: Theme.ink; wrap: word-wrap; width: parent.width; }
+                        }
                     }
                 }
             }

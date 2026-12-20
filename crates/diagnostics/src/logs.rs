@@ -457,7 +457,7 @@ mod tests {
     <type>AttributeError</type>
     <stacktrace>
 Traceback (most recent call last):
-  File "C:\Users\Nico\Documents\Electronic Arts\The Sims 4\Mods\Script Mods\MyMod\main.ts4script", line 12, in _start
+  File "C:\Users\Test\Documents\Electronic Arts\The Sims 4\Mods\Script Mods\MyMod\main.ts4script", line 12, in _start
 AttributeError: 'NoneType' object has no attribute 'sim_info'
     </stacktrace>
   </exception>

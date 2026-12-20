@@ -30,7 +30,8 @@ Screenshots aus der Windows-Test-VM (Beispielinhalte/Testdaten):
 ## Funktionen
 
 - **Galerie durchsuchen** (`drop-api.ea.com`): Suchbegriff, Typ, Sortierung, Pack-Filter,
-  Hashtag/Ersteller, Galerie-Link einfügen.
+  Hashtag/Ersteller, Galerie-Link einfügen. Das Detail-Popup zeigt alle Vorschaubilder
+  als durchblätterbare Galerie (Pfeile, Klick auf Vorschaubild, Thumbnail-Leiste).
 - **Installieren**: Einzel-Download oder Stapel; Tray-Dateien bitgleich zur Referenz,
   inklusive Vorschau-Thumbnail, Paket-Warnung bei fehlenden Erweiterungen und
   Installationshistorie.
@@ -53,7 +54,9 @@ Screenshots aus der Windows-Test-VM (Beispielinhalte/Testdaten):
   sind bewusst nicht eingebaut, da keine legalen/offiziellen Quellen hinterlegt sind.
 - **Fehlerprotokolle**: liest lokal `lastException*`, `lastUIException*`,
   `lastCrash*` und `GameLogs`/`Logs`, zeigt Fehlerkern/Stacktrace, verdächtige
-  installierte Mods und fehlende referenzierte Dateien. Rein lokal, keine Diagnosegarantie.
+  installierte Mods und fehlende referenzierte Dateien. Im Detail-Popup werden lange
+  Meldungen vollständig scrollbar angezeigt und können per „Details kopieren“ in die
+  Zwischenablage übernommen werden. Rein lokal, keine Diagnosegarantie.
 - **Zeitverlauf**: installierte/gelöschte/importierte Inhalte und Packs, erstmaliges
   Sehen von Mods, Aktivieren/Deaktivieren/Ändern/Entfernen sowie Fehlerereignisse
   (dedupliziert mit letztem Auftreten). In Mod- und Fehlerlisten werden passende
@@ -67,8 +70,12 @@ Screenshots aus der Windows-Test-VM (Beispielinhalte/Testdaten):
 - **Fenster**: mindestens 1000×700, frei größer ziehbar; die Galerie zeigt dann
   automatisch 4 (ab 1250 px) bzw. 5 (ab 1600 px) Karten pro Zeile.
 - **Selbstdiagnose**: `--selftest` prüft alle EA-Schnittstellen (Canary/Drift-Erkennung).
-- **Update-Hinweis**: stiller Check gegen die GitHub-Release-Seite (Web-Weiterleitung,
-  ohne API-Ratenlimit), Button in den Einstellungen.
+- **Auto-Update**: stiller Check 1×/Tag gegen die GitHub-Release-Seite (Web-Weiterleitung,
+  ohne API-Ratenlimit); neue Versionen zeigen Changelog und einen Link zum Repository.
+  „Update installieren“ lädt das Release-ZIP, tauscht die laufende EXE nach dem Beenden
+  über ein temporäres Skript aus und startet die neue Version; portable Ordner und
+  umbenannte EXE-Namen werden unterstützt. Scheitert der Austausch, bleibt die alte
+  Version erhalten. Zusätzlich Button „Nach Updates suchen“ in den Einstellungen.
 
 ## Benutzung (Windows)
 
@@ -79,6 +86,9 @@ Die Release-EXE ist portabel (keine Runtime, kein WebView, Software-Rendering).
 3. In Sims 4: Galerie → Meine Bibliothek.
 4. Weitere Reiter: **Meine Sachen** (Verwalten, Backup, Verlauf), **Store**,
    **Mods** (lokaler Mod-Ordner) und **Fehler** (lokale Spielprotokolle).
+
+Bei einem Absturz schreibt der Panic-Logger Datei, Zeile und Meldung nach
+`logs\sims4cm.log` (neben der EXE, falls beschreibbar, sonst `%APPDATA%\Sims4ContentManager\logs`).
 
 Tray-Pfad: `Dokumente\Electronic Arts\Die Sims 4\Tray` bzw.
 `The Sims 4\Tray` (wird automatisch erkannt, inkl. OneDrive und deutscher
@@ -127,6 +137,7 @@ CLI ca. 4 MB, ZIP ca. 8 MB.
 - Filter: `GET https://drop-api.ea.com/ugx/the-sims-4/filters?locale=de`
 - Detail: `GET https://drop-api.ea.com/ugx/the-sims-4/item/{urlenc(slug)}`
 - Tray-Metadaten: `GET https://thesims-api.ea.com/api/gallery/v1/sims/{urlenc(slug)}`
+  (bei HTTP 503/Fehler Fallback auf die Drop-Detail-API und Konvertierung ins Tray-Format)
 - Payload: `GET http://sims4cdn.ea.com/content-prod.ts4/prod/{folder}/{GUID}.dat`
 - Thumbnails: `https://athena.thesims.com/v2/images/{type-1}/{folder}/{GUID}/{NN}.jpg`
 

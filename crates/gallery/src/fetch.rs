@@ -65,7 +65,29 @@ pub fn download_item(
     })?;
     let folder = tray::folder(&guid);
     let client = GalleryClient::new(http);
-    let legacy = client.legacy_metadata(slug)?;
+    let legacy = match client.legacy_metadata(slug) {
+        Ok(value) => value,
+        Err(legacy_err) => {
+            // Die alte Tray-Metadaten-API ist bei EA zeitweise komplett
+            // ausgefallen (HTTP 503). Die Drop-API-Detaildaten enthalten
+            // genug Angaben, um ein minimales TrayMetadata zu bauen.
+            let detail = client.item_detail(slug).map_err(|detail_err| {
+                legacy_err
+                    .with_context("fallback_error", detail_err.summary())
+                    .with_context("slug", slug.to_string())
+            })?;
+            let detail_value = serde_json::to_value(&detail).map_err(|e| {
+                AppError::new(
+                    ErrorCode::LegacyMetadata,
+                    "Die Galerie-Details konnten nicht gelesen werden",
+                    "Versuche es mit einem anderen Objekt.",
+                    format!("Detail-Serialisierung: {e}"),
+                )
+                .with_context("slug", slug.to_string())
+            })?;
+            tray::legacy_from_detail(&detail_value, slug)
+        }
+    };
     let prepared: PreparedTray = tray::prepare_tray(schema, &legacy)?;
     let (data_ext, img_extra_0, img_extra_1) = extensions(prepared.item_type);
 

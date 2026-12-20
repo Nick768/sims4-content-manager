@@ -196,14 +196,14 @@ mod tests {
     fn normalize_windows_separators() {
         assert_eq!(
             normalize_path_for(
-                Path::new("C:/Users/Nico/Documents/Electronic Arts/Die Sims 4/Tray"),
+                Path::new("C:/Users/Test/Documents/Electronic Arts/Die Sims 4/Tray"),
                 true
             ),
-            PathBuf::from("C:\\Users\\Nico\\Documents\\Electronic Arts\\Die Sims 4\\Tray")
+            PathBuf::from("C:\\Users\\Test\\Documents\\Electronic Arts\\Die Sims 4\\Tray")
         );
         assert_eq!(
-            normalize_path_for(Path::new("C:\\Users\\Nico//x\\\\y\\"), true),
-            PathBuf::from("C:\\Users\\Nico\\x\\y")
+            normalize_path_for(Path::new("C:\\Users\\Test//x\\\\y\\"), true),
+            PathBuf::from("C:\\Users\\Test\\x\\y")
         );
         assert_eq!(
             normalize_path_for(Path::new("C:\\"), true),
@@ -214,8 +214,8 @@ mod tests {
             PathBuf::from("\\\\server\\share\\folder")
         );
         assert_eq!(
-            normalize_path_for(Path::new("/home/nico/a//b"), false),
-            PathBuf::from("/home/nico/a//b")
+            normalize_path_for(Path::new("/home/test/a//b"), false),
+            PathBuf::from("/home/test/a//b")
         );
     }
 }

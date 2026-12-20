@@ -15,7 +15,8 @@ use sims4cm_gallery::models::{
 };
 use sims4cm_gallery::schema::schema;
 use sims4cm_store::{
-    check_update, fetch_store_products, install_pack_from_manifest, StoreProduct, UpdateInfo,
+    check_update, fetch_store_products, install_pack_from_manifest, prepare_update, StoreProduct,
+    UpdateInfo, UpdatePlan,
 };
 use sims4cm_tray::{
     sha256_hex, ContentEntry, DeleteResult, DuplicateGroup, HistoryEntry, InstallMeta, Library,
@@ -111,6 +112,7 @@ pub enum Cmd {
         game_dir: PathBuf,
     },
     CheckUpdate,
+    InstallUpdate(UpdateInfo),
     FetchImage {
         url: String,
     },
@@ -188,6 +190,7 @@ pub enum Payload {
     Game(sims4cm_core::game::GameInfo),
     PackInstalled(sims4cm_store::PackInstallReport),
     Update(UpdateInfo),
+    UpdateReady(UpdatePlan),
     Image {
         key: String,
         path: Option<String>,
@@ -490,6 +493,19 @@ pub fn spawn(paths: AppPaths) -> (Sender<(u64, Cmd)>, Receiver<Event>) {
                     Cmd::CheckUpdate => {
                         let res = check_update(&service.http, env!("CARGO_PKG_VERSION"));
                         service.send_result(id, res.map(Payload::Update));
+                    }
+                    Cmd::InstallUpdate(info) => {
+                        let res = std::env::current_exe().map_err(|e| {
+                            AppError::new(
+                                ErrorCode::Update,
+                                "Programmdatei konnte nicht ermittelt werden",
+                                "Starte das Programm aus einem normalen Ordner.",
+                                format!("current_exe: {e}"),
+                            )
+                        }).and_then(|exe| {
+                            prepare_update(&service.http, &info, &exe, std::process::id())
+                        });
+                        service.send_result(id, res.map(Payload::UpdateReady));
                     }
                     Cmd::FetchImage { url } => {
                         let cached = cached_image_path(&service.paths.cache_dir, &url);

@@ -194,14 +194,18 @@ pub fn scan_packs(game_dir: &Path) -> Vec<String> {
 }
 
 pub fn is_pack_code(s: &str) -> bool {
-    let b = s.as_bytes();
-    if b.len() < 3 {
+    // Unicode-sicher: nicht über Bytes slicen (Ordnernamen können mit
+    // mehrbytigen Zeichen beginnen, z. B. bei lokalisierten Installationen).
+    let mut chars = s.chars();
+    let (Some(a), Some(b)) = (chars.next(), chars.next()) else {
         return false;
-    }
-    let prefix = &s[..2];
-    matches!(prefix, "EP" | "GP" | "SP" | "FP")
-        && b[2..].iter().all(|c| c.is_ascii_digit())
-        && b.len() >= 3
+    };
+    let prefix_ok = matches!(
+        (a.to_ascii_uppercase(), b.to_ascii_uppercase()),
+        ('E', 'P') | ('G', 'P') | ('S', 'P') | ('F', 'P')
+    );
+    let rest: Vec<char> = chars.collect();
+    prefix_ok && !rest.is_empty() && rest.iter().all(|c| c.is_ascii_digit())
 }
 
 fn install_candidates(opts: &GameProbeOptions, env: &GameEnv) -> Vec<(PathBuf, String)> {
@@ -531,6 +535,28 @@ mod tests {
         assert!(!is_pack_code("E"));
         assert!(!is_pack_code("EP"));
         assert!(!is_pack_code("EPX1"));
+        assert!(!is_pack_code("Дополнения"));
+        assert!(!is_pack_code("€"));
+        assert!(!is_pack_code("EP™"));
+    }
+
+    #[test]
+    fn scan_packs_survives_non_ascii_dirs() {
+        let root = std::env::temp_dir().join("sims4cm-scanpacks-unicode");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("EP01")).unwrap();
+        std::fs::write(root.join("EP01").join("payload.package"), b"x").unwrap();
+        std::fs::create_dir_all(root.join("Дополнения")).unwrap();
+        std::fs::create_dir_all(root.join("€Extra")).unwrap();
+        std::fs::create_dir_all(root.join("Game").join("Bin").join("Packs").join("GP02")).unwrap();
+        std::fs::write(
+            root.join("Game").join("Bin").join("Packs").join("GP02").join("x.package"),
+            b"x",
+        )
+        .unwrap();
+        let packs = scan_packs(&root);
+        assert_eq!(packs, vec!["EP01".to_string(), "GP02".to_string()]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

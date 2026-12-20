@@ -121,6 +121,7 @@ fn main() {
     let cli = Cli::parse();
     let paths = AppPaths::resolve();
     let _ = paths.ensure_dirs();
+    sims4cm_core::logging::install_panic_logger(&paths.logs_dir);
     let endpoints = paths.endpoints();
     let http = HttpClient::new(endpoints);
     if cli.selftest {
@@ -408,10 +409,18 @@ fn main() {
             }
         }
         Cmd::Update => match check_update(&http, env!("CARGO_PKG_VERSION")) {
-            Ok(u) => println!(
-                "Version {} verfügbar (neuer: {}): {}",
-                u.version, u.is_newer, u.url
-            ),
+            Ok(u) => {
+                println!(
+                    "Version {} verfügbar (neuer: {}): {}",
+                    u.version, u.is_newer, u.url
+                );
+                if let Some(asset) = &u.asset_url {
+                    println!("Download: {asset}");
+                }
+                if !u.notes.is_empty() {
+                    println!("Changelog:\n{}", u.notes);
+                }
+            }
             Err(e) => fail(e),
         },
         Cmd::PackInstall { code, manifest } => {

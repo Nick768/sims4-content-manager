@@ -104,8 +104,12 @@ pub fn pe_file_version(bytes: &[u8]) -> Option<[u16; 4]> {
     let data_rva = p.u32(data_entry)?;
     let data_off = rva_to_off(data_rva)?;
     let mut i = 0usize;
+    if data_off >= bytes.len() {
+        return None;
+    }
+    let available = bytes.len() - data_off;
     // Scan for VS_FIXEDFILEINFO signature within the version block.
-    while i + 52 <= bytes.len() - data_off {
+    while i + 52 <= available {
         if p.u32(data_off + i) == Some(0xFEEF_04BD) {
             let ms = p.u32(data_off + i + 8)?;
             let ls = p.u32(data_off + i + 12)?;
