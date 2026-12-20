@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/core", "crates/gallery", "crates/tray", "crates/store", "crates/diagnostics", "crates/cli", "crates/ui"]
 
 [workspace.package]
-version = "0.2.2"
+version = "0.2.3"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/Nick768/sims4-content-manager"

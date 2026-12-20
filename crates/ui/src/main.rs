@@ -611,6 +611,8 @@ fn main() -> Result<(), slint::PlatformError> {
     // Startdiagnose
     {
         let mut s = st.borrow_mut();
+        // Sofort beim Start erste Galerie-Inhalte laden, damit die Startseite nicht leer bleibt.
+        do_search(&ui, &mut s, false);
         if !s.paths.settings_file.exists() {
             let tray = detect_tray_dir(&s.settings);
             if let Some(t) = &tray {
@@ -1802,7 +1804,7 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
             let ui = w.upgrade().unwrap();
             ui.set_page(page);
             let mut s = st.borrow_mut();
-            if page == 0 && s.cards.is_empty() {
+            if page == 0 && s.cards.is_empty() && !ui.get_searching() {
                 do_search(&ui, &mut s, false);
             }
             if page == 1 {

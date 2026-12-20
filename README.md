@@ -29,9 +29,10 @@ Screenshots aus der Windows-Test-VM (Beispielinhalte/Testdaten):
 
 ## Funktionen
 
-- **Galerie durchsuchen** (`drop-api.ea.com`): Suchbegriff, Typ, Sortierung, Pack-Filter,
-  Hashtag/Ersteller, Galerie-Link einfügen. Das Detail-Popup zeigt alle Vorschaubilder
-  als durchblätterbare Galerie (Pfeile, Klick auf Vorschaubild, Thumbnail-Leiste).
+- **Galerie durchsuchen** (`drop-api.ea.com`): beim Start werden sofort aktuelle
+  Galerie-Inhalte geladen; danach Suchbegriff, Typ, Sortierung, Pack-Filter, Hashtag/Ersteller
+  oder Galerie-Link. Das Detail-Popup zeigt alle Vorschaubilder als durchblätterbare
+  Galerie (Pfeile, Klick auf Vorschaubild, Thumbnail-Leiste).
 - **Installieren**: Einzel-Download oder Stapel; Tray-Dateien bitgleich zur Referenz,
   inklusive Vorschau-Thumbnail, Paket-Warnung bei fehlenden Erweiterungen und
   Installationshistorie.
