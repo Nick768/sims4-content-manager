@@ -242,17 +242,16 @@ pub fn run_canary(http: &HttpClient, locale: &str) -> CanaryReport {
         }
 
         let legacy_start = Instant::now();
-        match client.legacy_metadata(&slug) {
-            Ok(value) => {
+        match crate::fetch::legacy_metadata_or_fallback(&client, &slug) {
+            Ok((value, used_fallback)) => {
                 let missing =
                     missing_fields(&value, "$", &["remoteId", "type", "name", "metadata"]);
-                let mut c = check(
-                    "tray-item",
-                    legacy_start,
-                    "ok",
-                    false,
-                    "Alte Tray-Metadaten enthalten die Pflichtfelder".into(),
-                );
+                let message = if used_fallback {
+                    "Legacy-API nicht erreichbar; Tray-Metadaten über Drop-Detail-Fallback gebaut"
+                } else {
+                    "Alte Tray-Metadaten enthalten die Pflichtfelder"
+                };
+                let mut c = check("tray-item", legacy_start, "ok", false, message.into());
                 if let Some(p) = missing {
                     c.status = "drift".into();
                     c.breaking = true;
@@ -260,6 +259,17 @@ pub fn run_canary(http: &HttpClient, locale: &str) -> CanaryReport {
                     c.expected = Some("Pflichtfeld vorhanden".into());
                     c.actual = Some("fehlt".into());
                     c.message = "Pflichtfeld in Tray-Metadaten fehlt".into();
+                } else if let Err(e) = crate::tray::prepare_tray(crate::schema::schema(), &value) {
+                    c.status = "drift".into();
+                    c.breaking = true;
+                    c.schema_path = Some("$ (TrayMetadata)".into());
+                    c.expected = Some("TrayMetadata lässt sich encodieren".into());
+                    c.actual = Some(e.summary());
+                    c.message = if used_fallback {
+                        "Fallback-Tray-Metadaten lassen sich nicht encodieren".into()
+                    } else {
+                        "Tray-Metadaten lassen sich nicht encodieren".into()
+                    };
                 }
                 checks.push(c);
             }

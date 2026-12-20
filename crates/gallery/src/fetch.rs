@@ -39,6 +39,38 @@ fn extensions(item_type: u32) -> (&'static str, &'static str, &'static str) {
     }
 }
 
+/// Lädt die Legacy-Tray-Metadaten; fällt bei Fehlern auf die Drop-Detail-API
+/// zurück und baut daraus ein minimales TrayMetadata. Gibt zurück, ob der
+/// Fallback verwendet wurde.
+pub fn legacy_metadata_or_fallback(
+    client: &GalleryClient,
+    slug: &str,
+) -> Result<(serde_json::Value, bool), AppError> {
+    match client.legacy_metadata(slug) {
+        Ok(value) => Ok((value, false)),
+        Err(legacy_err) => {
+            // Die alte Tray-Metadaten-API ist bei EA zeitweise komplett
+            // ausgefallen (HTTP 503). Die Drop-API-Detaildaten enthalten
+            // genug Angaben, um ein minimales TrayMetadata zu bauen.
+            let detail = client.item_detail(slug).map_err(|detail_err| {
+                legacy_err
+                    .with_context("fallback_error", detail_err.summary())
+                    .with_context("slug", slug.to_string())
+            })?;
+            let detail_value = serde_json::to_value(&detail).map_err(|e| {
+                AppError::new(
+                    ErrorCode::LegacyMetadata,
+                    "Die Galerie-Details konnten nicht gelesen werden",
+                    "Versuche es mit einem anderen Objekt.",
+                    format!("Detail-Serialisierung: {e}"),
+                )
+                .with_context("slug", slug.to_string())
+            })?;
+            Ok((tray::legacy_from_detail(&detail_value, slug), true))
+        }
+    }
+}
+
 /// Lädt ein komplettes Galerie-Objekt in den Speicher (ohne Schreiben).
 pub fn download_item(
     http: &HttpClient,
@@ -65,29 +97,7 @@ pub fn download_item(
     })?;
     let folder = tray::folder(&guid);
     let client = GalleryClient::new(http);
-    let legacy = match client.legacy_metadata(slug) {
-        Ok(value) => value,
-        Err(legacy_err) => {
-            // Die alte Tray-Metadaten-API ist bei EA zeitweise komplett
-            // ausgefallen (HTTP 503). Die Drop-API-Detaildaten enthalten
-            // genug Angaben, um ein minimales TrayMetadata zu bauen.
-            let detail = client.item_detail(slug).map_err(|detail_err| {
-                legacy_err
-                    .with_context("fallback_error", detail_err.summary())
-                    .with_context("slug", slug.to_string())
-            })?;
-            let detail_value = serde_json::to_value(&detail).map_err(|e| {
-                AppError::new(
-                    ErrorCode::LegacyMetadata,
-                    "Die Galerie-Details konnten nicht gelesen werden",
-                    "Versuche es mit einem anderen Objekt.",
-                    format!("Detail-Serialisierung: {e}"),
-                )
-                .with_context("slug", slug.to_string())
-            })?;
-            tray::legacy_from_detail(&detail_value, slug)
-        }
-    };
+    let (legacy, _used_fallback) = legacy_metadata_or_fallback(&client, slug)?;
     let prepared: PreparedTray = tray::prepare_tray(schema, &legacy)?;
     let (data_ext, img_extra_0, img_extra_1) = extensions(prepared.item_type);
 
@@ -225,6 +235,196 @@ fn encode_jpeg(img: &image::RgbImage) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sims4cm_core::endpoints::Endpoints;
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpListener};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::thread::JoinHandle;
+    use std::time::Duration;
+
+    const SLUG: &str = "TEd2YWs+R1WKGfwOMnnajA==";
+
+    fn test_jpeg() -> Vec<u8> {
+        let img = image::RgbImage::from_fn(64, 64, |x, y| {
+            image::Rgb([(x % 256) as u8, (y % 256) as u8, 128])
+        });
+        let mut out = Vec::new();
+        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90);
+        enc.encode_image(&img).unwrap();
+        out
+    }
+
+    struct MockServer {
+        addr: SocketAddr,
+        requests: Arc<Mutex<Vec<String>>>,
+        stop: Arc<AtomicBool>,
+        handle: Option<JoinHandle<()>>,
+    }
+
+    impl MockServer {
+        fn start(detail_ok: bool) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let requests = Arc::new(Mutex::new(Vec::new()));
+            let stop = Arc::new(AtomicBool::new(false));
+            let requests_thread = Arc::clone(&requests);
+            let stop_thread = Arc::clone(&stop);
+            let jpeg = test_jpeg();
+            let detail = serde_json::json!({
+                "data": {
+                    "slug": SLUG,
+                    "name": "Weihnachtshaus",
+                    "type": "lot",
+                    "creator": {"id": "1020188036695", "username": "Rosabella310"},
+                    "downloadsCount": 1,
+                    "favouritesCount": 2,
+                    "images": ["a"],
+                    "requiredPacks": [],
+                    "typeDetails": {
+                        "lotType": {"id": "28614"},
+                        "sizeX": 50,
+                        "sizeZ": 40,
+                        "priceValue": 37434,
+                        "bedroomsCount": 2,
+                        "bathsCount": 1
+                    }
+                }
+            })
+            .to_string()
+            .into_bytes();
+            let handle = std::thread::spawn(move || {
+                while !stop_thread.load(Ordering::Relaxed) {
+                    let (mut stream, _) = match listener.accept() {
+                        Ok(v) => v,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(5));
+                            continue;
+                        }
+                        Err(_) => break,
+                    };
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let request = String::from_utf8_lossy(&buf[..n]);
+                    let line = request.lines().next().unwrap_or("").to_string();
+                    let path = line.split_whitespace().nth(1).unwrap_or("/").to_string();
+                    requests_thread.lock().unwrap().push(path.clone());
+                    let (status, content_type, body): (u16, &str, Vec<u8>) =
+                        if path.starts_with("/legacy/") {
+                            (503, "text/plain", b"service unavailable".to_vec())
+                        } else if path.starts_with("/detail/") {
+                            if detail_ok {
+                                (200, "application/json", detail.clone())
+                            } else {
+                                (503, "text/plain", b"detail unavailable".to_vec())
+                            }
+                        } else if path.starts_with("/data/") {
+                            (200, "application/octet-stream", b"DATA".to_vec())
+                        } else if path.starts_with("/img/") {
+                            (200, "image/jpeg", jpeg.clone())
+                        } else {
+                            (404, "text/plain", b"not found".to_vec())
+                        };
+                    let reason = match status {
+                        200 => "OK",
+                        404 => "Not Found",
+                        _ => "Service Unavailable",
+                    };
+                    let head = format!(
+                        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes());
+                    let _ = stream.write_all(&body);
+                    let _ = stream.flush();
+                }
+            });
+            Self {
+                addr,
+                requests,
+                stop,
+                handle: Some(handle),
+            }
+        }
+
+        fn endpoints(&self) -> Endpoints {
+            let base = format!("http://{}", self.addr);
+            Endpoints {
+                list_url: format!("{base}/list"),
+                filters_url: format!("{base}/filters"),
+                item_url: format!("{base}/detail/{{SLUG}}"),
+                tray_item_url: format!("{base}/legacy/{{UUID}}"),
+                data_item_url: format!("{base}/data/{{FOLDER}}/{{GUID}}.dat"),
+                image_url: format!("{base}/img/{{TYPE}}/{{FOLDER}}/{{GUID}}/{{INDEX}}.jpg"),
+                update_url: format!("{base}/update"),
+                ..Endpoints::default()
+            }
+        }
+    }
+
+    impl Drop for MockServer {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+            if let Some(h) = self.handle.take() {
+                let _ = h.join();
+            }
+        }
+    }
+
+    #[test]
+    fn legacy_503_falls_back_to_detail_and_downloads_files() {
+        let server = MockServer::start(true);
+        let http = HttpClient::new(server.endpoints()).with_retries(0);
+        let item = download_item(&http, crate::schema::schema(), SLUG).expect("fallback download");
+        assert_eq!(item.slug, SLUG);
+        assert_eq!(item.title, "Weihnachtshaus");
+        assert_eq!(item.author, "Rosabella310");
+        assert_eq!(item.item_type, EXCHANGE_BLUEPRINT);
+        assert_eq!(item.missing_images, 0);
+        assert_eq!(item.files.len(), 4, "trayitem + data + 2 thumbnails");
+        assert!(item.files[0].name.ends_with(".trayitem"));
+        assert!(item.files[1].name.ends_with(".blueprint"));
+        assert_eq!(item.files[1].data, b"DATA");
+        for f in &item.files[2..] {
+            assert!(f.name.ends_with(".bpi"));
+            assert!(f.data.starts_with(&[0xFF, 0xD8]));
+        }
+        let requests = server.requests.lock().unwrap().clone();
+        assert_eq!(
+            requests.iter().filter(|p| p.starts_with("/legacy/")).count(),
+            1
+        );
+        assert_eq!(
+            requests.iter().filter(|p| p.starts_with("/detail/")).count(),
+            1
+        );
+        assert_eq!(
+            requests.iter().filter(|p| p.starts_with("/data/")).count(),
+            1
+        );
+        assert_eq!(
+            requests.iter().filter(|p| p.starts_with("/img/")).count(),
+            1
+        );
+    }
+
+    #[test]
+    fn legacy_and_detail_failure_reports_both_causes() {
+        let server = MockServer::start(false);
+        let http = HttpClient::new(server.endpoints()).with_retries(0);
+        let err = download_item(&http, crate::schema::schema(), SLUG).unwrap_err();
+        assert_eq!(err.code, "E-NET-002");
+        assert!(
+            err.context.get("fallback_error").is_some(),
+            "Fallback-Ursache fehlt: {err:?}"
+        );
+        assert_eq!(
+            err.context.get("slug").and_then(|v| v.as_str()),
+            Some(SLUG)
+        );
+    }
 
     #[test]
     fn thumbs_from_generated_jpeg() {

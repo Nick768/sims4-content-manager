@@ -149,7 +149,7 @@ pub fn detect_game(opts: &GameProbeOptions) -> GameInfo {
     }
 
     // 4. Installed packs (pack folders directly in the game folder; legacy
-    // Installationen may also keep them under Game/Bin/Packs).
+    // installation layouts may also keep them under Game/Bin/Packs).
     if let Some(dir) = &info.install_dir {
         info.packs = scan_packs(dir);
     }
@@ -178,7 +178,7 @@ pub fn scan_packs(game_dir: &Path) -> Vec<String> {
             }
             let name = entry.file_name().to_string_lossy().to_uppercase();
             if is_pack_code(&name) {
-                // Ignore stub folders without payload (some Installationen leave empty dirs).
+                // Ignore stub folders without payload (some installations leave empty dirs).
                 let has_payload = std::fs::read_dir(entry.path())
                     .map(|mut it| it.next().is_some())
                     .unwrap_or(false);
@@ -490,7 +490,7 @@ mod tests {
         std::fs::create_dir_all(game.join("EP01/Delta")).unwrap();
         std::fs::create_dir_all(game.join("GP10/Delta")).unwrap();
         std::fs::create_dir_all(game.join("EP99")).unwrap(); // empty stub
-        // Legacy Installation layout remains supported.
+        // Legacy installation layout remains supported.
         std::fs::create_dir_all(game.join("Game/Bin/Packs/SP01/Delta")).unwrap();
         std::fs::create_dir_all(&docs).unwrap();
         std::fs::write(docs.join("GameVersion.txt"), "1.108.349.1020\n").unwrap();

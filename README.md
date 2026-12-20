@@ -149,7 +149,7 @@ Details, Formate und Regeln: siehe `docs/FACHKONZEPT.md` §6 und `reference/down
 Dieses Projekt ist ein inoffizielles Fan-/Reverse-Engineering-Werkzeug und steht in
 keiner Verbindung zu Electronic Arts oder Maxis. „The Sims 4“ ist eine Marke von
 Electronic Arts. Nutzung auf eigene Verantwortung; keine Gewähr für Kompatibilität
-mit Spiel-Updates oder lokale Spielinstallationen. Nicht-kommerziell, persönliche Nutzung.
+mit Spiel-Updates oder lokalen Spielinstallationen. Nicht-kommerziell, persönliche Nutzung.
 
 ## Lizenz
 
