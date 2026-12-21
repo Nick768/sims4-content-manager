@@ -15,8 +15,8 @@ use sims4cm_gallery::models::{
 };
 use sims4cm_gallery::schema::schema;
 use sims4cm_store::{
-    check_update, fetch_store_products, install_pack_from_manifest, prepare_update, StoreProduct,
-    UpdateInfo, UpdatePlan,
+    check_update, fetch_store_products, import_all_packs_from_install, import_pack_from_install,
+    install_pack_from_manifest, prepare_update, StoreProduct, UpdateInfo, UpdatePlan,
 };
 use sims4cm_tray::{
     sha256_hex, ContentEntry, DeleteResult, DuplicateGroup, HistoryEntry, InstallMeta, Library,
@@ -28,6 +28,28 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+fn source_has_pack(source: &Path, code: &str) -> bool {
+    let up = code.to_ascii_uppercase();
+    source.join("Delta").join(&up).is_dir()
+        || source.join(&up).is_dir()
+        || source.join("Game").join("Bin").join("Packs").join(&up).is_dir()
+}
+
+fn default_ea_base_dir() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(pf) = std::env::var("ProgramFiles") {
+        let p = PathBuf::from(pf);
+        candidates.push(p.join("EA Games").join("The Sims 4"));
+        candidates.push(p.join("EA Games").join("Die Sims 4"));
+    }
+    if let Ok(pf) = std::env::var("ProgramFiles(x86)") {
+        let p = PathBuf::from(pf);
+        candidates.push(p.join("EA Games").join("The Sims 4"));
+        candidates.push(p.join("Origin Games").join("The Sims 4"));
+    }
+    candidates.into_iter().find(|p| p.join("Delta").is_dir())
+}
 
 pub enum BatchSource {
     Slugs(Vec<String>),
@@ -111,6 +133,9 @@ pub enum Cmd {
         code: String,
         game_dir: PathBuf,
     },
+    PackImportAll {
+        game_dir: PathBuf,
+    },
     CheckUpdate,
     InstallUpdate(UpdateInfo),
     FetchImage {
@@ -189,6 +214,10 @@ pub enum Payload {
     },
     Game(sims4cm_core::game::GameInfo),
     PackInstalled(sims4cm_store::PackInstallReport),
+    PacksImported {
+        reports: Vec<sims4cm_store::PackInstallReport>,
+        source: String,
+    },
     Update(UpdateInfo),
     UpdateReady(UpdatePlan),
     Image {
@@ -468,13 +497,23 @@ pub fn spawn(paths: AppPaths) -> (Sender<(u64, Cmd)>, Receiver<Event>) {
                     }
                     Cmd::PackInstall { code, game_dir } => {
                         let res = (|| {
-                            let report = install_pack_from_manifest(
-                                &service.http,
-                                &service.paths.data_dir,
-                                &game_dir,
-                                &code,
-                                None,
-                            )?;
+                            let report = match default_ea_base_dir()
+                                .filter(|src| source_has_pack(src, &code))
+                            {
+                                Some(src) => import_pack_from_install(
+                                    &src,
+                                    &service.paths.data_dir,
+                                    &game_dir,
+                                    &code,
+                                )?,
+                                None => install_pack_from_manifest(
+                                    &service.http,
+                                    &service.paths.data_dir,
+                                    &game_dir,
+                                    &code,
+                                    None,
+                                )?,
+                            };
                             if let Ok(lib) = Library::open(
                                 &service.paths.library_db,
                                 service.paths.data_dir.clone(),
@@ -487,6 +526,39 @@ pub fn spawn(paths: AppPaths) -> (Sender<(u64, Cmd)>, Receiver<Event>) {
                                 );
                             }
                             Ok(Payload::PackInstalled(report))
+                        })();
+                        service.send_result(id, res);
+                    }
+                    Cmd::PackImportAll { game_dir } => {
+                        let res = (|| {
+                            let Some(source) = default_ea_base_dir() else {
+                                return Err(AppError::new(
+                                    ErrorCode::Pack,
+                                    "Keine kostenlose EA-Basisinstallation gefunden",
+                                    "Installiere Die Sims 4 kostenlos über die EA App oder importiere die Packs per CLI mit --source.",
+                                    "Standardpfade enthalten kein Delta/<CODE>",
+                                ));
+                            };
+                            let reports = import_all_packs_from_install(
+                                &source,
+                                &service.paths.data_dir,
+                                &game_dir,
+                            )?;
+                            if let Ok(lib) = Library::open(
+                                &service.paths.library_db,
+                                service.paths.data_dir.clone(),
+                            ) {
+                                lib.log_history(
+                                    "pack_import",
+                                    &format!("{} Packs aus EA-Basisinstallation", reports.len()),
+                                    None,
+                                    Some(&source.to_string_lossy()),
+                                );
+                            }
+                            Ok(Payload::PacksImported {
+                                reports,
+                                source: source.to_string_lossy().to_string(),
+                            })
                         })();
                         service.send_result(id, res);
                     }

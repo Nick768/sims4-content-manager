@@ -148,8 +148,8 @@ pub fn detect_game(opts: &GameProbeOptions) -> GameInfo {
         }
     }
 
-    // 4. Installed packs (pack folders directly in the game folder; legacy
-    // installation layouts may also keep them under Game/Bin/Packs).
+    // 4. Installed packs (current EA App layout: Delta/<CODE>; legacy layouts
+    // keep them directly under the game folder or Game/Bin/Packs).
     if let Some(dir) = &info.install_dir {
         info.packs = scan_packs(dir);
     }
@@ -165,6 +165,7 @@ fn looks_like_game_dir(p: &Path) -> bool {
 pub fn scan_packs(game_dir: &Path) -> Vec<String> {
     let mut out = Vec::new();
     let roots = [
+        game_dir.join("Delta"),
         normalize_path(game_dir.to_path_buf()),
         game_dir.join("Game").join("Bin").join("Packs"),
     ];
@@ -455,7 +456,15 @@ impl GameEnv {
 /// All known packs for a given game version table are described in
 /// `compat::PackTable`.
 pub fn pack_dir(game_dir: &Path, code: &str) -> PathBuf {
-    normalize_path(game_dir.join(code))
+    // Aktuelles EA-App-Layout: <Spiel>/Delta/<CODE>. Alte Installationen
+    // konnten die Pack-Ordner direkt unter <Spiel>/<CODE> ablegen.
+    let delta = game_dir.join("Delta").join(code);
+    let legacy = game_dir.join(code);
+    if legacy.exists() && !delta.exists() {
+        normalize_path(legacy)
+    } else {
+        normalize_path(delta)
+    }
 }
 
 #[cfg(test)]
@@ -487,9 +496,12 @@ mod tests {
         std::fs::create_dir_all(game.join("Game/Bin/TS4_x64.exe").parent().unwrap()).unwrap();
         std::fs::write(game.join("Game/Bin/TS4_x64.exe"), b"MZ").unwrap();
         // Real Sims 4 layout: packs live directly in the game folder.
-        std::fs::create_dir_all(game.join("EP01/Delta")).unwrap();
-        std::fs::create_dir_all(game.join("GP10/Delta")).unwrap();
-        std::fs::create_dir_all(game.join("EP99")).unwrap(); // empty stub
+        std::fs::create_dir_all(game.join("Delta/EP01")).unwrap();
+        std::fs::write(game.join("Delta/EP01/ResourceClient.cfg"), b"x").unwrap();
+        std::fs::create_dir_all(game.join("Delta/GP10")).unwrap();
+        std::fs::write(game.join("Delta/GP10/x.package"), b"x").unwrap();
+        std::fs::create_dir_all(game.join("Delta/EP99")).unwrap(); // empty stub
+        std::fs::create_dir_all(game.join("GP11/Delta")).unwrap(); // legacy root layout
         // Legacy installation layout remains supported.
         std::fs::create_dir_all(game.join("Game/Bin/Packs/SP01/Delta")).unwrap();
         std::fs::create_dir_all(&docs).unwrap();
@@ -508,7 +520,12 @@ mod tests {
         assert_eq!(info.install_dir.as_deref(), Some(game.as_path()));
         assert_eq!(
             info.packs,
-            vec!["EP01".to_string(), "GP10".to_string(), "SP01".to_string()]
+            vec![
+                "EP01".to_string(),
+                "GP10".to_string(),
+                "GP11".to_string(),
+                "SP01".to_string()
+            ]
         );
         assert_eq!(info.version.as_ref().unwrap().raw, "1.108.349.1020");
         assert!(info.version_source.unwrap().contains("GameVersion.txt"));
@@ -560,9 +577,13 @@ mod tests {
     }
 
     #[test]
-    fn pack_dir_is_in_game_folder() {
-        let root = std::env::temp_dir().join("sims4cm-packdir-test");
-        assert_eq!(pack_dir(&root, "EP05"), root.join("EP05"));
+    fn pack_dir_uses_delta_layout() {
+        let root = std::env::temp_dir().join(format!("sims4cm-packdir-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(pack_dir(&root, "EP05"), root.join("Delta").join("EP05"));
+        std::fs::create_dir_all(root.join("EP06")).unwrap();
+        assert_eq!(pack_dir(&root, "EP06"), root.join("EP06"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

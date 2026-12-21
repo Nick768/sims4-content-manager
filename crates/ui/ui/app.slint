@@ -450,7 +450,7 @@ export component App inherits Window {
     in-out property <int> status-kind: 0; // 0 ok, 1 fehler, 2 info
     in-out property <string> game-version-text: "Spielversion wird geprüft …";
     in-out property <string> tray-status-text: "Sims-4-Ordner wird geprüft …";
-    in-out property <string> app-version: "0.2.3";
+    in-out property <string> app-version: "0.2.4";
     in-out property <bool> tray-found: true;
     in-out property <bool> game-found: false;
     in-out property <bool> game-exe-found: false;
@@ -650,6 +650,7 @@ export component App inherits Window {
     callback store-load();
     callback store-open-url(string);
     callback store-install(string, string);
+    callback store-import-ea();
     callback store-confirm-install();
     callback store-cancel-install();
     callback store-close();
@@ -1065,7 +1066,14 @@ export component App inherits Window {
                             wrap: word-wrap;
                         }
                     }
+                    AppButton { label: "📦 Packs aus EA-App übernehmen"; compact: true; enabled: !root.store-loading; clicked => { root.store-import-ea(); } }
                     AppButton { label: root.store-loading ? "Lädt …" : "🔄 Store laden"; primary: true; enabled: !root.store-loading; clicked => { root.store-load(); } }
+                }
+                Text {
+                    text: "Packs aus der kostenlosen EA-Basisinstallation (Delta/<CODE>) in den Spielordner übernehmen – ohne Manifest. Vorhandene Pack-Ordner werden vorher als ZIP gesichert.";
+                    font-size: 13px;
+                    color: Theme.muted;
+                    wrap: word-wrap;
                 }
 
                 if root.store-status != "" : Text {

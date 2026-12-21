@@ -11,7 +11,8 @@ use sims4cm_gallery::fetch::download_item;
 use sims4cm_gallery::models::parse_gallery_input;
 use sims4cm_gallery::schema::schema;
 use sims4cm_store::{
-    check_update, fetch_pack_catalog, fetch_store_products, install_pack_from_manifest,
+    check_update, fetch_pack_catalog, fetch_store_products, import_all_packs_from_install,
+    import_pack_from_install, install_pack_from_manifest,
 };
 use sims4cm_tray::{InstallMeta, Library};
 use std::collections::HashSet;
@@ -104,6 +105,17 @@ enum Cmd {
         code: String,
         #[arg(long)]
         manifest: Option<PathBuf>,
+    },
+    /// Packs aus einer kostenlosen EA-Basisinstallation übernehmen (Delta/<CODE>)
+    PacksImport {
+        /// Spielordner der EA-Basisinstallation (enthält Delta/<CODE>)
+        #[arg(long)]
+        source: Option<PathBuf>,
+        /// Ziel-Spielordner (Standard: Einstellungen/automatisch erkannt)
+        #[arg(long)]
+        game: Option<PathBuf>,
+        /// Optional nur diese Codes, z. B. EP01 GP05; leer = alle
+        codes: Vec<String>,
     },
     /// Kurze Selbstdiagnose
     Doctor,
@@ -447,6 +459,73 @@ fn main() {
                     "Pack {} installiert: {} Dateien, {} Bytes, Backup: {:?}",
                     r.code, r.files, r.bytes, r.backup_zip
                 ),
+                Err(e) => fail(e),
+            }
+        }
+        Cmd::PacksImport { source, game, codes } => {
+            let game_dir = game.or(settings.game_dir.clone()).or_else(|| {
+                detect_game(&GameProbeOptions {
+                    install_dir: settings.game_dir.clone(),
+                    version: settings.game_version_manual.clone(),
+                    env: None,
+                })
+                .install_dir
+            });
+            let Some(game_dir) = game_dir else {
+                eprintln!("Kein Ziel-Spielverzeichnis gefunden (Einstellungen prüfen oder --game angeben).");
+                std::process::exit(11);
+            };
+            let source_dir = source.or_else(|| {
+                let mut candidates = Vec::new();
+                if let Ok(pf) = std::env::var("ProgramFiles") {
+                    let p = PathBuf::from(pf);
+                    candidates.push(p.join("EA Games").join("The Sims 4"));
+                    candidates.push(p.join("EA Games").join("Die Sims 4"));
+                }
+                if let Ok(pf) = std::env::var("ProgramFiles(x86)") {
+                    let p = PathBuf::from(pf);
+                    candidates.push(p.join("EA Games").join("The Sims 4"));
+                    candidates.push(p.join("Origin Games").join("The Sims 4"));
+                }
+                candidates.into_iter().find(|p| p.join("Delta").is_dir() || p.join("Game").join("Bin").exists())
+            });
+            let Some(source_dir) = source_dir else {
+                eprintln!("Keine EA-Basisinstallation gefunden (--source angeben).");
+                std::process::exit(11);
+            };
+            let result = if codes.is_empty() {
+                import_all_packs_from_install(&source_dir, &paths.data_dir, &game_dir)
+            } else {
+                let mut out = Vec::new();
+                for code in &codes {
+                    match import_pack_from_install(&source_dir, &paths.data_dir, &game_dir, code) {
+                        Ok(r) => out.push(r),
+                        Err(e) => fail(e),
+                    }
+                }
+                Ok(out)
+            };
+            match result {
+                Ok(reports) => {
+                    if cli.json {
+                        println!("{}", serde_json::to_string_pretty(&reports).unwrap_or_default());
+                    } else {
+                        let mut files = 0usize;
+                        let mut bytes = 0u64;
+                        for r in &reports {
+                            files += r.files;
+                            bytes += r.bytes;
+                            println!(
+                                "Pack {} übernommen: {} Dateien, {} Bytes, Ziel: {}",
+                                r.code, r.files, r.bytes, r.dest
+                            );
+                        }
+                        println!(
+                            "Fertig: {} Packs, {} Dateien, {} Bytes aus {}",
+                            reports.len(), files, bytes, source_dir.display()
+                        );
+                    }
+                }
                 Err(e) => fail(e),
             }
         }

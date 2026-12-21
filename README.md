@@ -41,9 +41,12 @@ Screenshots aus der Windows-Test-VM (Beispielinhalte/Testdaten):
 - **Backup & Restore**: ZIP-Export (alles oder Auswahl) und ZIP-/Ordner-Import.
 - **Prüfung**: defekte Einträge finden, Duplikate/verwaiste Dateien erkennen,
   Verlauf anzeigen/exportieren.
-- **Store**: Pack-Katalog und Pack-Status (EP/GP/SP/Kits; Packs werden direkt im
-  Spielordner erkannt, die alte Ablage `Game/Bin/Packs` bleibt unterstützt),
-  experimenteller Pack-Download per Manifest (`data/packs/<CODE>.json`) mit Backup.
+- **Store**: Pack-Katalog und Pack-Status (EP/GP/SP/Kits; erkannt im aktuellen
+  EA-Layout `Delta/<CODE>`, alte `<Spiel>/<CODE>`- und `Game/Bin/Packs`-Layouts
+  bleiben unterstützt). Packs aus der kostenlosen EA-Basisinstallation per
+  „📦 Packs aus EA-App übernehmen“ nach `<Spiel>/Delta/<CODE>` kopieren (mit ZIP-Backup,
+  kein Manifest nötig). Optional weiterhin experimenteller Manifest-Download
+  (`data/packs/<CODE>.json` oder `--manifest`).
 - **Spielversion**: erkennt Installation und liest die Version aus der Spiel-Binary
   (Anzeige, keine Blockade). Fehlt das Spiel, läuft der Galerie-Modus vollständig.
 - **Spielstart**: Ist die Sims-4-EXE auffindbar, erscheint oben rechts ein Play-Button,
@@ -112,6 +115,7 @@ sims4cm.exe history
 sims4cm.exe game
 sims4cm.exe store
 sims4cm.exe store --json
+sims4cm.exe packs-import --source "C:\Program Files\EA Games\The Sims 4" --game "D:\Spiel" [EP01 GP05 ...]
 sims4cm.exe pack-install EP01 --manifest EP01.json
 sims4cm.exe doctor
 sims4cm.exe --selftest --json

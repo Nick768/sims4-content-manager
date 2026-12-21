@@ -1259,6 +1259,49 @@ fn handle_payload(ui: &App, st: &mut State, kind: u64, payload: Payload) {
             );
             ui.set_show_success(true);
         }
+        Payload::PacksImported { reports, source } => {
+            if kind == 41 {
+                let mut files = 0usize;
+                let mut bytes = 0u64;
+                for r in &reports {
+                    files += r.files;
+                    bytes += r.bytes;
+                    let code = r.code.to_ascii_uppercase();
+                    if !st.game.packs.iter().any(|c| c.eq_ignore_ascii_case(&code)) {
+                        st.game.packs.push(code);
+                    }
+                }
+                msg(
+                    ui,
+                    0,
+                    format!(
+                        "{} Packs aus der EA-Basisinstallation übernommen ({} Dateien, {} MB).",
+                        reports.len(),
+                        files,
+                        bytes / (1024 * 1024)
+                    ),
+                );
+                ui.set_store_status(
+                    format!(
+                        "{} Packs aus {} übernommen – {} Dateien, {} MB.",
+                        reports.len(),
+                        source,
+                        files,
+                        bytes / (1024 * 1024)
+                    )
+                    .into(),
+                );
+                ui.set_store_loading(true);
+                let locale = locale_of(st);
+                let game_dir = st
+                    .game
+                    .install_dir
+                    .clone()
+                    .or_else(|| st.settings.game_dir.clone());
+                let id = st.send(Cmd::Store { locale, game_dir });
+                st.pending.insert(id, 31);
+            }
+        }
         Payload::Update(info) => {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -2891,6 +2934,34 @@ fn wire_callbacks(ui: &App, st: &Rc<RefCell<State>>) {
             let id = s.send(Cmd::PackInstall { code, game_dir });
             s.pending.insert(id, 31);
             msg(&ui, 2, "Pack wird geladen – das kann etwas dauern …");
+        });
+    }
+    {
+        let w = ui.as_weak();
+        let st = st.clone();
+        ui.on_store_import_ea(move || {
+            let ui = w.upgrade().unwrap();
+            let mut s = st.borrow_mut();
+            let game_dir = s
+                .game
+                .install_dir
+                .clone()
+                .or_else(|| s.settings.game_dir.clone());
+            let Some(game_dir) = game_dir else {
+                set_error(
+                    &ui,
+                    &AppError::new(
+                        sims4cm_core::error::ErrorCode::Pack,
+                        "Spielordner nicht gefunden",
+                        "Stelle den Spielordner in den Einstellungen ein.",
+                        "Ohne Spielordner können keine Packs übernommen werden",
+                    ),
+                );
+                return;
+            };
+            ui.set_store_status("Packs aus der EA-Basisinstallation werden übernommen – das kann etwas dauern …".into());
+            let id = s.send(Cmd::PackImportAll { game_dir });
+            s.pending.insert(id, 41);
         });
     }
     {

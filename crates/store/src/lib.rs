@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use sims4cm_core::endpoints::Endpoints;
 use sims4cm_core::error::{snippet, AppError, ErrorCode};
-use sims4cm_core::game::pack_dir;
+use sims4cm_core::game::{is_pack_code, pack_dir, scan_packs};
 use sims4cm_core::http::HttpClient;
 use sims4cm_core::process::hide_console_window;
 use sims4cm_gallery::client::GalleryClient;
@@ -945,6 +945,122 @@ pub fn install_pack_from_manifest(
     Ok(report)
 }
 
+/// Übernimmt ein Pack aus einer vorhandenen EA-Basisinstallation (offizieller,
+/// kostenloser Basis-Download) in den Ziel-Spielordner. Die Pack-Deltas liegen
+/// dort unter `<Quelle>/Delta/<CODE>`; ein Manifest ist dafür nicht nötig.
+pub fn import_pack_from_install(
+    source_game_dir: &Path,
+    data_dir: &Path,
+    game_dir: &Path,
+    code: &str,
+) -> Result<PackInstallReport, AppError> {
+    let code_upper = code.trim().to_ascii_uppercase();
+    if !is_pack_code(&code_upper) {
+        return Err(AppError::new(
+            ErrorCode::Pack,
+            "Ungültiger Pack-Code",
+            "Verwende einen Code wie EP01, GP01 oder SP01.",
+            format!("Pack-Code: {code}"),
+        ));
+    }
+    let candidates = [
+        source_game_dir.join("Delta").join(&code_upper),
+        source_game_dir.join(&code_upper),
+        source_game_dir.join("Game").join("Bin").join("Packs").join(&code_upper),
+    ];
+    let Some(src) = candidates.iter().find(|p| p.is_dir()) else {
+        return Err(AppError::new(
+            ErrorCode::Pack,
+            format!("Pack {code_upper} wurde in der Quellinstallation nicht gefunden"),
+            "Wähle den Spielordner der kostenlosen EA-Basisinstallation (enthält Delta/<CODE>).",
+            format!("Quelle: {}", source_game_dir.display()),
+        ));
+    };
+    let dest = pack_dir(game_dir, &code_upper);
+    let backup_zip = if dest.exists() {
+        let backup_dir = data_dir.join("backups");
+        let _ = fs::create_dir_all(&backup_dir);
+        let zip_path = backup_dir.join(format!("pack-{}-{}.zip", code_upper, now_secs()));
+        zip_dir(&dest, &zip_path).map_err(|e| {
+            AppError::new(
+                ErrorCode::FsTray,
+                "Das Backup des Pack-Ordners ist fehlgeschlagen",
+                "Prüfe den Schreibzugriff und den freien Speicherplatz.",
+                format!("ZIP {}: {e}", zip_path.display()),
+            )
+        })?;
+        Some(zip_path.to_string_lossy().to_string())
+    } else {
+        None
+    };
+    fs::create_dir_all(&dest).map_err(|e| {
+        AppError::new(
+            ErrorCode::FsTray,
+            "Der Pack-Ordner konnte nicht angelegt werden",
+            "Prüfe Schreibrechte und freien Speicher.",
+            format!("{}: {e}", dest.display()),
+        )
+    })?;
+    let (files, bytes) = copy_tree(src, &dest).map_err(|e| {
+        AppError::new(
+            ErrorCode::FsTray,
+            "Das Pack konnte nicht kopiert werden",
+            "Prüfe Schreibrechte, freien Speicher und ob das Spiel läuft.",
+            format!("{} -> {}: {e}", src.display(), dest.display()),
+        )
+    })?;
+    Ok(PackInstallReport {
+        code: code_upper,
+        files,
+        bytes,
+        backup_zip,
+        dest: dest.to_string_lossy().to_string(),
+    })
+}
+
+/// Übernimmt alle in einer EA-Basisinstallation gefundenen Packs.
+pub fn import_all_packs_from_install(
+    source_game_dir: &Path,
+    data_dir: &Path,
+    game_dir: &Path,
+) -> Result<Vec<PackInstallReport>, AppError> {
+    let codes = scan_packs(source_game_dir);
+    if codes.is_empty() {
+        return Err(AppError::new(
+            ErrorCode::Pack,
+            "Keine Packs in der Quellinstallation gefunden",
+            "Wähle den Spielordner der kostenlosen EA-Basisinstallation (enthält Delta/<CODE>).",
+            format!("Quelle: {}", source_game_dir.display()),
+        ));
+    }
+    let mut out = Vec::new();
+    for code in codes {
+        out.push(import_pack_from_install(source_game_dir, data_dir, game_dir, &code)?);
+    }
+    Ok(out)
+}
+
+fn copy_tree(src: &Path, dest: &Path) -> std::io::Result<(usize, u64)> {
+    let mut files = 0usize;
+    let mut bytes = 0u64;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = dest.join(entry.file_name());
+        if from.is_dir() {
+            fs::create_dir_all(&to)?;
+            let (f, b) = copy_tree(&from, &to)?;
+            files += f;
+            bytes += b;
+        } else {
+            fs::copy(&from, &to)?;
+            files += 1;
+            bytes += entry.metadata().map(|m| m.len()).unwrap_or(0);
+        }
+    }
+    Ok((files, bytes))
+}
+
 fn resolve_manifest_url(src: &str, url: &str) -> String {
     if url.starts_with("http://") || url.starts_with("https://") {
         return url.to_string();
@@ -1220,4 +1336,28 @@ mod tests {
         assert_eq!(fs::read(dest.join("Test.package")).unwrap(), b"newpackdata");
         let _ = fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn import_pack_from_install_copies_delta_and_makes_backup() {
+        let dir = std::env::temp_dir().join(format!("sims4cm-store-import-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let source = dir.join("source");
+        let game = dir.join("game");
+        let data = dir.join("data");
+        fs::create_dir_all(source.join("Delta").join("EP99")).unwrap();
+        fs::write(source.join("Delta").join("EP99").join("a.package"), b"new").unwrap();
+        let dest = pack_dir(&game, "EP99");
+        fs::create_dir_all(&dest).unwrap();
+        fs::write(dest.join("old.package"), b"old").unwrap();
+        let report = import_pack_from_install(&source, &data, &game, "EP99").unwrap();
+        assert_eq!(report.files, 1);
+        assert_eq!(report.bytes, 3);
+        assert!(report.backup_zip.is_some());
+        assert_eq!(fs::read(dest.join("a.package")).unwrap(), b"new");
+        assert!(dest.join("old.package").exists());
+        let all = import_all_packs_from_install(&source, &data, &game).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].code, "EP99");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
 }

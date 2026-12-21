@@ -3,9 +3,9 @@
 | | |
 |---|---|
 | Produktname | **Sims 4 Content Manager** (Beschluss m00368) |
-| Version | 0.3 (umgesetzt in 0.2.3) |
-| Datum | 2026-12-20 |
-| Status | Umgesetzt; dieses Dokument beschreibt den Stand von Release 0.2.3 |
+| Version | 0.3 (umgesetzt in 0.2.4) |
+| Datum | 2026-12-21 |
+| Status | Umgesetzt; dieses Dokument beschreibt den Stand von Release 0.2.4 |
 | Zielplattform | Windows 10/11 x64, portabel, **Rust** (eine kleine EXE, keine Runtime) |
 | Eingangsartefakt | `download.mjs` (CLI-Prototyp, RE-Ergebnisse) |
 
@@ -19,7 +19,7 @@ herunterladen und ins Spiel bekommt – ohne EA-Login, ohne Launcher, ohne Konfi
 Zusätzlich verwaltet es die installierten Tray-Inhalte (installieren, anzeigen, löschen,
 sichern) und bindet – soweit technisch möglich – den Store
 (`https://www.ea.com/de/games/the-sims/the-sims-4/store`) ein, inklusive des experimentellen,
-manifestbasierten Downloads kostenpflichtiger Packs (ohne Manifest derzeit kein Pack-Download).
+kostenlosen Imports aller Packs aus der kostenlosen EA-Basisinstallation (`Delta/<CODE>`) und optionalen manifestbasierten Downloads.
 
 **Leitbild:** „Oma öffnet die EXE, tippt einen Namen ein, drückt einen großen Knopf, startet
 Sims 4, und das Grundstück ist in ihrer Bibliothek.“
@@ -41,7 +41,7 @@ des Gallery-Resolvers und Tray-Builders). Das Gesamtprogramm besteht aus mehrere
 |---|---|---|
 | **Oma (Primär)** | Spielt Sims 4, versteht wenig Technik, nutzt eine lokale Spielinstallation auf einem normalen Windows-PC. | Null-Konfiguration, riesige Schaltflächen, ein Fenster, deutsche Sprache, keine Fachbegriffe, keine Login-Daten, keine Pfad-Auswahl nötig. |
 | **Power-User (Sekundär)** | Kennt die Galerie, lädt viele Lots/Haushalte, will Hashtags abgraben, Duplikate vermeiden, Tray aufräumen, Packs prüfen. | Suche mit Filtern, Batch-Queue, Sammlungen/Hashtag-Download, Historie, Tray-Manager, Export/Import. |
-| **RE-/Store-Nutzer (Tertiär)** | Will Store-Packs kostenlos bekommen. | Store-Katalog, Pack-Status, experimenteller Pack-Download, klare Warnhinweise. |
+| **RE-/Store-Nutzer (Tertiär)** | Will Store-Packs kostenlos bekommen. | Store-Katalog, Pack-Status, Import aus der kostenlosen EA-Basisinstallation, experimenteller Manifest-Download, klare Warnhinweise. |
 
 ---
 
@@ -109,8 +109,8 @@ des Gallery-Resolvers und Tray-Builders). Das Gesamtprogramm besteht aus mehrere
 |---|---|---|---|
 | UC-16 | **Store-Katalog** | Liste aller Packs des Stores mit Vorschaubild, Name, Typ, Preis, Pack-Code und Status („installiert“ / „kaufbar“). | SOLL |
 | UC-17 | **Kauf-Link** | „Kaufen“ öffnet die Store-Seite im Browser. | SOLL |
-| UC-18 | **Pack-Status** | Erkennen, welche Packs im Spielverzeichnis installiert sind (`EP01`, `GP01`, …), Abgleich mit Katalog. | SOLL |
-| UC-19 | **Kostenpflichtige Packs kostenlos laden** | Experimentell: manifestbasierter Download nicht erworbener Packs (`data/packs/<CODE>.json` oder `--manifest`) mit URLs aus dem Manifest, optionaler SHA-256-/Größenprüfung, Installation ins Spielverzeichnis mit Backup und Warnung. **Ohne Manifest derzeit kein Pack-Download** (kein automatischer CDN-/Entitlement-Abgleich). Details §6.3. | KANN (RE) |
+| UC-18 | **Pack-Status** | Erkennen, welche Packs im Spielverzeichnis installiert sind (`Delta/EP01`, `EP01`, `Game/Bin/Packs/GP01`, …), Abgleich mit Katalog. | SOLL |
+| UC-19 | **Packs kostenlos übernehmen** | Packs aus einer vorhandenen kostenlosen EA-Basisinstallation (`<Quelle>/Delta/<CODE>`) in den Ziel-Spielordner kopieren (Backup, kein Manifest nötig) oder experimentell per Manifest (`data/packs/<CODE>.json`/`--manifest`) installieren. Kein automatischer CDN-/Entitlement-Abgleich. Details §6.3. | KANN (RE) |
 | UC-20 | **Kostenlose Store-Inhalte** | Kostenlose Store-Objekte/Kits: derzeit nur Katalog/Store-Link, noch kein Einzelobjekt-Download. | KANN |
 
 ### 5.4 Einstellungen (minimal)
@@ -185,16 +185,16 @@ JSON-Fixtures getestet, §12.1).
 
 **Phase 2 – Store-Katalog (umgesetzt):**
 - Store-Liste wird aus den Build-Daten der Next.js-Store-Seite gelesen (50 Produkte); Pack-Code primär aus Shop-Slug, danach Alias-/Titelabgleich. Anzeige mit Preis, Status und Kauf-Link; kein Login nötig.
-- Pack-Status scannt direkt `<Spielordner>/<CODE>` (nicht leer) sowie die alte Ablage `Game/Bin/Packs/<CODE>` (EP/GP/SP/FP + mindestens eine Ziffer, case-insensitive, Unicode-sicher).
+- Pack-Status scannt das aktuelle EA-App-Layout `<Spielordner>/Delta/<CODE>` (nicht leer), die alte Ablage `<Spielordner>/<CODE>` sowie `Game/Bin/Packs/<CODE>` (EP/GP/SP/FP + mindestens eine Ziffer, case-insensitive, Unicode-sicher).
 
-**Phase 3 – kostenpflichtige Packs kostenlos (manifestbasiert, experimentell):**
-- **Ist-Stand:** `install_pack_from_manifest` sucht ein Manifest in dieser Reihenfolge: `--manifest <pfad>` → `data/packs/<CODE>.json` → Remote `https://raw.githubusercontent.com/Nick768/sims4-content-manager/main/data/packs/{code}.json`. Im Repo sind derzeit **keine** Manifeste vorhanden (`data/` ist leer); der Remote-Aufruf läuft ins Leere (404).
-- **Manifestformat:** `{"code":"EP01","name":"...","version":"...","files":[{"url":"https://...","path":"...","sha256":"optional","size":optional}]}`. Erlaubte URL-Schemata: `http`, `https`, `file`; `path` wird gegen Path-Traversal geprüft, `sha256`/`size` werden geprüft, sofern angegeben.
-- **Installation:** Download in einen temporären Ordner, optionales Backup des vorhandenen Pack-Ordners als ZIP, dann Installation nach `<Spielverzeichnis>/<CODE>`. Kein Resume; bei Fehlern bleibt das alte Pack unangetastet.
-- **Wichtig:** **Ohne Manifest ist derzeit kein Pack-Download möglich.** Die Fehlermeldung lautet „Für dieses Pack wurde kein Manifest gefunden“ („Lege data/packs/<CODE>.json an oder prüfe die Internetverbindung.“). Es gibt keinen automatischen EA-CDN-/Entitlement-Abgleich; „kostenlos“ bedeutet hier nur „ohne Kauf über die im Manifest genannten URLs“.
-- **UI/CLI:** Store-Tab „Laden (experimentell)“ bzw. Abhängigkeitsdialog „Packs mitinstallieren“ nutzen diesen Weg; schlägt die Pack-Installation fehl (z. B. fehlendes Manifest), wird der Galerie-Inhalt trotzdem heruntergeladen. CLI: `sims4cm pack-install EP01 --manifest EP01.json`.
-- **Nicht implementiert/offen:** automatische Ermittlung von Pack-Manifesten/CDN-URLs aus Spielinstallation, Update-Paketen oder EA-App; Entitlement-Umgehung; Resume; belastbare rechtliche/ToS-Bewertung. Die in §14 genannten Risiken bleiben.
-- **Fallback:** Katalog + Kauf-Link + Pack-Status funktionieren unabhängig vom Manifest.
+**Phase 3 – Packs kostenlos übernehmen (umgesetzt, ohne Manifest):**
+- **Kernbefund (21.12.2026):** Die kostenlose EA-Basisinstallation von Die Sims 4 (`claim`/Download über die EA App, 26,37 GB) enthält im Basis-Archiv bereits die Delta-Dateien **aller** Packs. Die EA App legt sie unter `<Spiel>/Delta/<CODE>` ab (z. B. `Delta/EP01`, 119 Pack-Ordner: EP01–EP21, GP01–GP12, SP01–SP87, FP01; Delta zusammen ca. 6,67 GB). Packs müssen also nicht einzeln gekauft/geclaimt werden; die Pack-Deltas sind Teil des kostenlosen Basis-Downloads. Ein Manifest ist dafür nicht nötig.
+- **Umsetzung:** `crates/core/src/game.rs` erkennt/verwendet das aktuelle Layout `Delta/<CODE>` (plus alte Layouts `<CODE>` und `Game/Bin/Packs/<CODE>`). `crates/store/src/lib.rs` bietet `import_pack_from_install(source_game_dir, data_dir, game_dir, code)` und `import_all_packs_from_install(...)`: kopiert `<Quelle>/Delta/<CODE>` nach `<Ziel>/Delta/<CODE>`, sichert einen vorhandenen Zielordner vorher als ZIP unter `data/backups/` und meldet Dateien/Bytes/Ziel. Kein Netzwerk, kein Manifest, kein EA-Login im Tool nötig.
+- **UI/CLI:** Store-Tab-Button „📦 Packs aus EA-App übernehmen“ nutzt automatisch die Standard-EA-Basisinstallation (`%ProgramFiles%\EA Games\The Sims 4`, `%ProgramFiles(x86)%\EA Games\The Sims 4` bzw. Origin-Pfad) und den eingestellten Spielordner. CLI: `sims4cm packs-import --source "C:\Program Files\EA Games\The Sims 4" --game "D:\Spiel"` (ohne Codes = alle; optional Codes wie `EP01 GP05`). Der bisherige Manifest-Weg bleibt als optionaler Fallback verfügbar (`data/packs/<CODE>.json`, `--manifest`, Remote-Template; im Repo keine Manifeste).
+- **Manifestformat (optional):** `{"code":"EP01","name":"...","version":"...","files":[{"url":"https://...","path":"...","sha256":"optional","size":optional}]}`. Erlaubte URL-Schemata: `http`, `https`, `file`; `path` wird gegen Path-Traversal geprüft, `sha256`/`size` werden geprüft, sofern angegeben. Installation mit Backup; Ziel ist `pack_dir` (aktuell `<Spiel>/Delta/<CODE>`, bei alter Installation `<Spiel>/<CODE>`).
+- **Voraussetzung für den kostenlosen Import:** Auf dem PC existiert die kostenlose EA-Basisinstallation (oder ein entpacktes Basis-Archiv) mit `Delta/<CODE>`. Die EA App beansprucht die Basisversion kostenlos; das Pack-Archiv-Format ist ZIP64 mit Range-Unterstützung (CA. 27,27 GB; signierte `downloadUrl` nur mit EA-Token, ohne Token HTTP 403). Ein vollständiger Base-Download im Tool selbst (Token/Claim) ist nicht implementiert; der Import aus der EA-Installation ist der stabile, login-freie Weg.
+- **Nicht implementiert/offen:** automatischer Download des Basis-Archivs im Tool (EA-Token/Claim nötig), Entitlement-Umgehung, Resume für den Manifest-Download, belastbare rechtliche/ToS-Bewertung. Die in §14 genannten Risiken bleiben.
+- **Fallback:** Katalog + Kauf-Link + Pack-Status + EA-Import funktionieren unabhängig vom Manifest; schlägt eine Manifest-Installation im Abhängigkeitsdialog fehl, wird der Galerie-Inhalt trotzdem heruntergeladen.
 
 ### 6.4 Tray-/Inhaltsverwaltung
 
@@ -297,8 +297,8 @@ dauerhafte Daten (DB+Logs) ≤ 5 MB ohne Cache, Cache optional löschbar.
 | `Tray.Builder` | Erzeugt Tray-Dateien (Header, Dateinamen, ID-Remapping, Thumbnails schneiden/skalieren). |
 | `Tray.Installer` | Tray-Pfad-Erkennung (inkl. OneDrive/Deutsch), Spiel-Prozessprüfung, Dateien schreiben (atomar), Papierkorb-Löschen, Backup/Restore. |
 | `Library.Manager` | Verwaltungs-DB (SQLite), „Meine Sachen“, Duplikate, verwaiste Dateien, Historie, Mod-/Fehler-Zeitverlauf. |
-| `Store.Connector` | Store-Katalog, Bilder, Preise, Kauf-Links; Pack-Erkennung im Spielverzeichnis (`<Spielordner>/<CODE>` + `Game/Bin/Packs`). |
-| `Pack.Unlocker` | Phase 3 manifestbasiert: Manifeste aus `--manifest`/`data/packs`/Remote-URL, Download, Integritätsprüfung, Backup, Installation; **ohne Manifest kein Download**. |
+| `Store.Connector` | Store-Katalog, Bilder, Preise, Kauf-Links; Pack-Erkennung im Spielverzeichnis (`Delta/<CODE>`, `<CODE>` + `Game/Bin/Packs`). |
+| `Pack.Unlocker` | Phase 3: Import aus der kostenlosen EA-Basisinstallation (`Delta/<CODE>`) ohne Manifest; optional Manifeste aus `--manifest`/`data/packs`/Remote-URL, Download, Integritätsprüfung, Backup. |
 | `Diagnostics` | Mod-Manager (Scannen, Header-Prüfung, Duplikate, Aktivieren/Deaktivieren, Papierkorb), Fehlerprotokoll-Auswertung und Korrelation. |
 | `Core` | Settings, Logging (rotierend, deutsch), Pfade, Spiel-/Pack-Erkennung, PE-Version, Fehlertypen. |
 | `UI` | Fenster mit sechs Reitern (Galerie, Meine Sachen, Mods, Fehler, Store, Einstellungen), Karten, Detail, Queue-/Fehlerdialoge. |
@@ -350,8 +350,8 @@ erreichbar, jede Aktion mit sichtbarer Rückmeldung.
 
 **Tab „Store“ (Phase 2/3):**
 - Pack-Kacheln mit Bild, Name, Typ, Preis, Status „Installiert“ / „Nicht installiert“.
-- Buttons: „Im Browser“ (Kauf-Link) und „Laden (experimentell)“ für den manifestbasierten Pack-Download; ohne Manifest erscheint die klare Meldung („Für dieses Pack wurde kein Manifest gefunden“), der Galerie-Download läuft weiter.
-- Klarer Hinweis: „Experimentell – kann bei Updates nicht mehr funktionieren. Ohne Manifest ist kein Pack-Download möglich.“
+- Buttons: „Im Browser“ (Kauf-Link), „Laden (experimentell)“ (Manifest, falls vorhanden) und „📦 Packs aus EA-App übernehmen“ (kopiert alle Packs aus der kostenlosen EA-Basisinstallation `Delta/<CODE>` mit Backup; kein Manifest nötig).
+- Klarer Hinweis: „Packs aus der kostenlosen EA-Basisinstallation (Delta/<CODE>) übernehmen – ohne Manifest; experimentelle Manifest-Downloads können bei Updates nicht mehr funktionieren.“
 
 **Tab „Mods“:** lokale Mods scannen und verwalten (Aktiv/Deaktiviert, Duplikate, Namenskonflikte, Header-Warnungen, Papierkorb); keine Downloads.
 
@@ -509,10 +509,11 @@ Ziel: **sofort merken, wenn EA etwas ändert** – nicht erst, wenn Oma vor eine
 `cargo test -p sims4cm-core -p sims4cm-gallery -p sims4cm-store -p sims4cm-tray -p sims4cm-diagnostics -p sims4cm-cli`
 `cargo test --workspace` scheitert auf Linux an der UI-Crate (fontconfig/pkg-config), nicht an Fachlogik.
 
-**Stand 20.12.2026: 44 Tests grün** (Core 12, Diagnostics 7, Gallery 14, Store 6, Tray 5, CLI 0). Abgedeckt:
+**Stand 21.12.2026: 45 Tests grün** (Core 12, Diagnostics 7, Gallery 14, Store 7, Tray 5, CLI 0). Abgedeckt:
 - GUID-/Hash-/Foldername-Berechnung, Protobuf-Roundtrip und Fixture-Form, Dateinamen-/Gruppenlogik, URL-Parser, Pack-Erkennung inkl. Unicode/PE-Unterlauf, Settings-/Pfadnormalisierung, Fehlermapping.
 - Galerie-Fallback: `legacy_metadata_or_fallback` mit lokalem Mock-HTTP-Server (Legacy 503 → Drop-Detail 200 → `legacy_from_detail` → `prepare_tray` + Payload/Thumbnails) sowie Doppelfehler mit beiden Ursachen im Fehlerkontext (`crates/gallery/src/fetch.rs`).
-- `legacy_from_detail` für Lot/Raum/Haushalt mit synthetischen JSON-Fixtures; Store-Katalog/Pack-Zuordnung, Manifest-Installation mit Backup, Update-Tag-Extraktion; Tray-Install/Backup/Restore/Löschen; Mod-Manager und Fehlerprotokoll-Korrelation.
+- `legacy_from_detail` für Lot/Raum/Haushalt mit synthetischen JSON-Fixtures; Store-Katalog/Pack-Zuordnung, Manifest-Installation mit Backup, Pack-Import aus `<Quelle>/Delta/<CODE>` mit Backup, Update-Tag-Extraktion; Tray-Install/Backup/Restore/Löschen; Mod-Manager und Fehlerprotokoll-Korrelation.
+- Pack-Layout: `scan_packs` erkennt `Delta/EP01`, `Delta/GP10`, alte `<Spiel>/<CODE>`-Ordner und `Game/Bin/Packs/SP01`; leere Stubs und Unicode-Ordner werden ignoriert; `pack_dir` liefert `Delta/<CODE>` bzw. legacy `<CODE>`.
 - **Lücken:** keine vollständigen echten Golden-Fixtures (`tests/fixtures/` leer), keine Schema-Snapshot-Dateien (`tests/contracts/` leer), keine UI-/Slint-Tests in `cargo test`, keine CI; Tray-Bitgleichheit gegen den JS-Prototyp ist nur teilweise (Roundtrip/Fixture-Form) abgesichert.
 
 ### 12.2 Live-Contract-/Canary-Tests (erkennen EA-Änderungen sofort)
@@ -545,8 +546,7 @@ Ziel: **sofort merken, wenn EA etwas ändert** – nicht erst, wenn Oma vor eine
   Inhalte (auch fremde, gekennzeichnet), löscht in den Papierkorb und sichert als ZIP;
   ZIP-Import funktioniert; Canary-Suite grün (6/6, Legacy-Fallback zählt als ok); Oma-Test bestanden;
   auf frischer VM lauffähig; Release ≤ 15 MB. Auto-Update 0.2.2→0.2.3 auf der VM verifiziert.
-  Pack-Download nur mit Manifest (ohne Manifest klare Fehlermeldung); Manifest-Installation mit
-  lokalem Test-Manifest verifiziert.
+  Pack-Import aus der kostenlosen EA-Basisinstallation (Delta/<CODE>, ohne Manifest) mit Backup implementiert und auf Windows-VM verifiziert; optionaler Manifest-Download mit lokalem Test-Manifest verifiziert.
 
 ---
 
@@ -557,8 +557,8 @@ Ziel: **sofort merken, wenn EA etwas ändert** – nicht erst, wenn Oma vor eine
 | **P0 – Fundament (umgesetzt)** | Rust-Workspace; UI-Entscheidung Slint (Software-Renderer); `ureq`+`rustls`, `image`, `rusqlite` (bundled), eigener Protobuf-Codec; Canary; Windows-VM-Teststrecke. | Lauffähige EXE, Protokoll-Port bewiesen, Canary 6/6; **Schema-Fingerprints/CI noch offen**. |
 | **P1 – MVP Galerie (umgesetzt)** | Suche, Detail, URL-Eingabe, Download + Tray-Builder für **Lot/Haushalt/Raum**, Oma-UI, Vorschaubilder + Cache, Tray-Installer, „Meine Sachen“ (eine Liste inkl. fremder Inhalte, Löschen → Papierkorb, Backup/Restore, ZIP-Import), Pack-Warnung, Fehlermodell + Diagnose-UI. | Nutzbares Programm für den Alltag (0.1.0/0.2.x). |
 | **P2 – Komfort & Store (umgesetzt)** | Batch/Queue, Duplikate/Aufräumen, Store-Katalog (Packs + kostenlose Store-Inhalte als Katalog/Link) + Pack-Status + Kauf-Links, Mod-Manager/Fehlerprotokolle, Spielstart-Button, Update-Check. | Voller Galerie-Umfang + Store-Anzeige. |
-| **P3 – Pack-Unlocker (RE, manifestbasiert umgesetzt)** | Experimenteller Download kostenpflichtiger Packs (`--manifest`/`data/packs`/Remote-URL), Installation mit Backup, Integritätsprüfung, Opt-in-Warnung. **Ohne Manifest kein Download**; automatische EA-CDN-/Entitlement-Ermittlung offen. | „Kostenpflichtige Sachen kostenlos“ – soweit mit gepflegten Manifesten technisch haltbar. |
-| **P4 – Feinschliff (teilweise)** | Deutsch, Barrierefreiheit, Auto-Update, Doku, Release-ZIP ≤ 15 MB umgesetzt; Englisch, vollständige Schema-Fingerprints, Laufzeit-Canary und täglicher CI-Job offen. | Release 0.2.3; Weg zu 1.0 offen. |
+| **P3 – Pack-Import/Unlocker (RE, umgesetzt)** | Import aller Packs aus der kostenlosen EA-Basisinstallation (`Delta/<CODE>`) mit Backup, ohne Manifest; zusätzlich optionaler Manifest-Download (`--manifest`/`data/packs`/Remote-URL) mit Integritätsprüfung. Automatischer Basis-Download im Tool/Entitlement-Umgehung offen. | Packs kostenlos aus der EA-Basisinstallation übernehmen; optional Manifest-basiert. |
+| **P4 – Feinschliff (teilweise)** | Deutsch, Barrierefreiheit, Auto-Update, Doku, Release-ZIP ≤ 15 MB umgesetzt; Englisch, vollständige Schema-Fingerprints, Laufzeit-Canary und täglicher CI-Job offen. | Release 0.2.4; Weg zu 1.0 offen. |
 
 ---
 
@@ -569,7 +569,7 @@ Ziel: **sofort merken, wenn EA etwas ändert** – nicht erst, wenn Oma vor eine
 | EA ändert/entfernt alte `thesims-api`-Endpunkte | Mittel | Hoch | **Eingetreten (HTTP 503, 20.12.2026):** Drop-Detail-Fallback `legacy_from_detail` (§6.1/§10.3); weitere Fallbacks/Endpoint-Konfiguration; schnelle Updates. |
 | Neue Galerie-API ändert Query-/Antwortformat | Mittel | Mittel | Adapter isoliert, Schema-Fingerprint-Vertragstests, Canary 1×/Tag, Endpunkt-Konfiguration. |
 | EA-Änderung wird zu spät bemerkt | Mittel | Hoch | Manueller Canary vorhanden (6/6 mit Fallback); CI nightly + App-Selbstprüfung + Schema-Fingerprints sind noch offen. |
-| Store-Packs nicht ohne Kauf ladbar / kein Manifest | Hoch (aktuell) | Mittel (nur P3) | P3 manifestbasiert und klar „experimentell“; **ohne Manifest kein Download**; P2 bleibt vollwertig. |
+| Store-Packs nicht ohne Kauf ladbar / kein Manifest | Mittel | Mittel (nur P3) | Packs sind im kostenlosen Basis-Archiv enthalten und werden per `packs-import` aus `<Spiel>/Delta/<CODE>` übernommen; optional Manifest; P2 bleibt vollwertig. |
 | Rechtliche Beanstandung (ToS/Urheberrecht) | Mittel | Mittel | Nur clientseitig, keine Verteilung von Inhalten, Disclaimer, Nutzer entscheidet; Name „Sims 4 Content Manager“ nur beschreibend, kein EA-Logo, Hinweis „inoffiziell“. |
 | Protobuf-Portierung weicht ab | Niedrig | Hoch | Byte-Fixtures + Roundtrip-Tests gegen JS-Orakel. |
 | Tray-Dateien werden vom Spiel nicht erkannt (lokale Spielversion) | Niedrig | Hoch | In-Game-Test beim Nutzer; Validator; Vergleich mit echtem Galerie-Download. |
@@ -598,7 +598,7 @@ Windows 10 19044, User `Nico`, kein Spiel installiert).
 | Löschen | Standard **Papierkorb**; endgültig optional in Einstellungen |
 | Fremde Tray-Dateien | **Alle in einer Liste**, fremde sichtbar gekennzeichnet |
 | Vorschaubilder | Werden geladen, angezeigt und lokal gecacht (Karten, Detail, „Meine Sachen“) |
-| Store-Umfang | **Packs (Store-Katalog + Manifest-Download) + kostenlose Store-Inhalte (derzeit Katalog/Link)** |
+| Store-Umfang | **Packs (Store-Katalog + EA-Basis-Import + optionaler Manifest-Download) + kostenlose Store-Inhalte (derzeit Katalog/Link)** |
 | ZIP-Import | **Ja** – ZIP/Ordner mit Tray-Dateien importieren und verwalten |
 | Spielinstallation | Lokale Sims-4-Installation; Anspruch: gängige Installationslayouts funktionieren |
 | Update-Check | **Beschlossen (m00391), erweitert 20.12.2026:** 1×/Tag stiller Check über die GitHub-Release-Weiterleitung + Hinweis; seit 0.2.2 Auto-Install per Release-ZIP (Selbst-Austausch nach Beenden) mit Changelog und Repo-Link; zusätzlich Button in den Einstellungen |
@@ -606,7 +606,7 @@ Windows 10 19044, User `Nico`, kein Spiel installiert).
 ### 15.2 Offen
 
 1. **In-Game-Verifikation:** finaler Test der Tray-Dateien auf dem Spiel-PC des Nutzers (Kompatibilität mit lokalen Spielinstallationen) – auf der Test-VM ohne Spiel nicht möglich.
-2. **Kostenpflichtige Packs:** Manifest-Downloader ist implementiert und getestet, aber im Repo liegen **keine Manifeste** (`data/` leer). **Ohne Manifest ist derzeit kein Pack-Download möglich** (auch das Remote-Template `https://raw.githubusercontent.com/Nick768/sims4-content-manager/main/data/packs/{code}.json` läuft ins Leere/404). Automatische EA-CDN-/Entitlement-Erkennung ist nicht implementiert; konkrete Manifeste müssen manuell in `data/packs/<CODE>.json` gepflegt oder per `--manifest` übergeben werden. Offen/unverifiziert: ob und wie EA-Pack-Dateien ohne Kauf/Entitlement zuverlässig beschafft werden können.
+2. **Packs kostenlos:** Import aus der kostenlosen EA-Basisinstallation (`Delta/<CODE>`) ist implementiert und auf der VM verifiziert; kein Manifest nötig. Die EA-Basisinstallation enthält bereits alle Pack-Deltas; ein Tool-interner Basis-Download (EA-Token/Claim) fehlt noch. Der optionale Manifest-Weg bleibt, im Repo liegen aber keine Manifeste (`data/` leer).
 3. **Kostenlose Store-Einzelobjekte:** derzeit nur Katalog/Store-Link, noch kein Einzelobjekt-Download.
 4. **Test-/Canary-Lücken:** Offline-Fallback-Tests und Canary-Alignment sind ergänzt; vollständige Schema-Snapshots (`tests/contracts/`), echte Golden-Fixtures (`tests/fixtures/`), Laufzeit-Canary, täglicher CI-Job und UI-Automation fehlen weiterhin.
 
@@ -620,9 +620,9 @@ Windows 10 19044, User `Nico`, kein Spiel installiert).
 | Persistenz | SQLite (`rusqlite`, bundled) in `data/library.db` mit automatischen Migrationen; Historie/Aktionen in derselben DB. |
 | Paketverwaltung | Alle Tray-Dateien (auch fremde) in einer Liste; fremde Einträge mit Badge „Spiel“ gekennzeichnet. Papierkorb als Standard, endgültig optional. |
 | Backup/Restore | ZIP mit Manifest; Import aus ZIP oder Ordner, optional überschreiben. |
-| Pack-Downloader | Experimentell per Manifest (`data/packs/<CODE>.json`, Remote-Template oder `--manifest`), optionale SHA-256-/Größenprüfung, Backup vor Installation, Ziel `<Spielordner>/<CODE>`. **Ohne Manifest derzeit kein Pack-Download**; Remote-Template derzeit 404, weil keine Manifeste im Repo liegen. Kein automatischer CDN-/Entitlement-Abgleich. |
+| Pack-Import/-Downloader | Bevorzugt Import aller Packs aus der kostenlosen EA-Basisinstallation (`Delta/<CODE>`) ohne Manifest, mit Backup; optional Manifest (`data/packs/<CODE>.json`, Remote-Template oder `--manifest`) mit SHA-256-/Größenprüfung. Ziel: `<Spiel>/Delta/<CODE>` bzw. alt `<Spiel>/<CODE>`. Kein automatischer CDN-/Entitlement-Abgleich. |
 | API-Fallback/Canary | `legacy_metadata_or_fallback` in `crates/gallery/src/fetch.rs` nutzt Legacy-API zuerst, bei Fehler Drop-Detail + `legacy_from_detail`; Canary prüft effektive Metadaten + `prepare_tray` und wertet 503+Fallback als `ok` mit Hinweis, doppelten Ausfall/Encode-Fehler als Drift (live 6/6). |
-| Offline-Tests | 44 Tests grün (Stand 20.12.2026), inkl. Mock-HTTP-Fallback-End-to-End und Doppelfehler; vollständige Contract-Snapshots, echte Golden-Fixtures, CI und UI-Automation bleiben offen. |
+| Offline-Tests | 45 Tests grün (Stand 21.12.2026), inkl. Mock-HTTP-Fallback-End-to-End, Doppelfehler, Delta-Layout/Scan und Pack-Import mit Backup; vollständige Contract-Snapshots, echte Golden-Fixtures, CI und UI-Automation bleiben offen. |
 | Update-Check | GitHub-Release-Weiterleitung (ohne API-Ratenlimit) mit HTML-Fallback; 404 (kein Release) gilt als „aktuell“ statt als Fehler. |
 | Rechtliches | MIT-Lizenz (`LICENSE`), Disclaimer in `README.md` (inoffiziell, keine Verbindung zu EA/Maxis). |
 | Thumbnail-Updates | Bilder werden **inkrementell** nur in der betroffenen Karte bzw. dem betroffenen Store-Eintrag aktualisiert (`update_card_image` / `update_store_image`, Slint `set_row_data`). Ein kompletter Modell-Neuaufbau pro Bild (vorher) ließ die Software-Renderer-UI pro Bild ~2,3 s einfrieren; seitdem erscheinen fertige Bilder sofort einzeln und die UI bleibt bedienbar. 4 parallele Bild-Worker mit `try_recv`-Queue statt blockierendem `recv` unter Mutex. |
@@ -634,10 +634,10 @@ Windows 10 19044, User `Nico`, kein Spiel installiert).
 - Automatisierte UI-Klicks (geplante Aufgabe `/it`, Fenster relativ): Suche „Weihnachten“ → 24 Ideen mit Thumbnails; Detail-Modal mit Bildern; „Herunterladen“ → Erfolgsmeldung, 4 Tray-Dateien geschrieben; „Meine Sachen“ listet den Inhalt; „Löschen“ → Bestätigung → 4 Dateien im Papierkorb, Liste leer.
 - Weitere UI-Flows: Backup „Alles als ZIP sichern“ → 438.234-Byte-ZIP und Erfolgsmeldung; „Kaputte prüfen“ → „1 Inhalte geprüft, 0 mit Auffälligkeiten“.
 - CLI auf der VM: Download (9 Dateien), Backup, Löschen → Papierkorb, ZIP-Import, `validate` (`ok: true`), `duplicates` (verwaisten Eintrag erkannt), `history`, `doctor` (Spiel nicht gefunden → Galerie-Modus).
-- Offline-Tests (Stand 20.12.2026): `cargo test -p sims4cm-core -p sims4cm-gallery -p sims4cm-store -p sims4cm-tray -p sims4cm-diagnostics -p sims4cm-cli` → 44 Tests grün (Core 12, Diagnostics 7, Gallery 14, Store 6, Tray 5, CLI 0); `cargo test --workspace` scheitert Linux an UI/fontconfig.
+- Offline-Tests (Stand 21.12.2026): `cargo test -p sims4cm-core -p sims4cm-gallery -p sims4cm-store -p sims4cm-tray -p sims4cm-diagnostics -p sims4cm-cli` → 45 Tests grün (Core 12, Diagnostics 7, Gallery 14, Store 7, Tray 5, CLI 0); `cargo test --workspace` scheitert Linux an UI/fontconfig.
 - Nachtest 2026-12-17 (Bugfix-Runde): Suche „Weihnachten“ → 24 Ideen mit Thumbnails; Sortier-Chip „Beliebteste“ liefert neue Reihenfolge (Top-Treffer „Schöne Weihnachten“ mit 12069 Likes) und wird aktiv markiert; Store lädt 50 Produkte inklusive WebP-Vorschaubildern; keine „Keine Rückmeldung“-Hänger mehr, 4 Bild-Worker; leerer Galerie-Bildcache füllt sich innerhalb von 2 s (24 Bilder).
-- **Stand 20.12.2026 (0.2.2/0.2.3):** `--selftest --json` 6/6 ok, Exit 0, Legacy-API weiterhin 503, Drop-Detail-Fallback aktiv; 44 Offline-Tests grün; Windows-VM: Galerie lädt beim Start sofort (3 Karten ohne Klick), Auto-Update 0.2.2→0.2.3 erfolgreich, Crash/Downloads/Sofortanzeige vom Nutzer bestätigt (m07214). Pack-Download nur mit Manifest; ohne Manifest klare Fehlermeldung, kein automatischer Download.
-- Größe: UI-EXE 12.182.016 B, CLI 4.088.832 B, Release-ZIP (beide EXEs + README + LICENSE, Deflate) 8.550.318 B ≤ 15 MB (`dist/Sims4ContentManager-0.1.0-windows.zip`).
+- **Stand 21.12.2026 (0.2.4):** `--selftest --json` 6/6 ok, Exit 0, Legacy-API weiterhin 503, Drop-Detail-Fallback aktiv; 45 Offline-Tests grün; Windows-VM: Galerie lädt beim Start sofort, Auto-Update 0.2.2→0.2.3 erfolgreich, Crash/Downloads/Sofortanzeige vom Nutzer bestätigt (m07214). Neu: EA-App-Layout `Delta/<CODE>` erkannt; `packs-import` hat auf der VM EP01 (14 Dateien, 294.559.527 Bytes) aus der EA-Basisinstallation nach `<Ziel>/Delta/EP01` kopiert; alle 119 Pack-Ordner der Basisinstallation sind vorhanden, kein Manifest nötig.
+- Größe 0.2.4: UI-EXE 12.841.472 B, CLI 4.151.808 B, Release-ZIP (beide EXEs + README + LICENSE, Deflate) 8.808.429 B ≤ 15 MB (`dist/Sims4ContentManager-0.2.4-windows.zip`), SHA-256 `79c8c1786d2f3ff71183c599e3a8f0db011f68fc2abf60463e650bfff7d718aa`.
 
 ---
 
@@ -656,7 +656,7 @@ sims4-gallery-downloader/
 │  ├─ core/                   ← Fehlermodell, Settings, Logging, Pfade, Spiel-/Pack-Erkennung, PE
 │  ├─ gallery/                ← Suche, Filter, Detail, Resolver, Tray-Metadaten + Drop-Detail-Fallback, Canary
 │  ├─ tray/                   ← eigener Protobuf-Codec, Builder, Installer, Library-DB (SQLite)
-│  ├─ store/                  ← Store-Katalog, Pack-Status, Manifest-Downloader, Update-Check
+│  ├─ store/                  ← Store-Katalog, Pack-Status, EA-Basis-Import, Manifest-Downloader, Update-Check
 │  ├─ diagnostics/            ← Mod-Manager, Fehlerprotokoll-Auswertung/Korrelation
 │  ├─ ui/                     ← Slint-UI + bin `Sims4ContentManager`
 │  └─ cli/                    ← bin `sims4cm` (Diagnose, Pack-Install, Update)
@@ -691,7 +691,7 @@ The North Pole `MmvCcBzvQYalV1O7D8jc2g==`, Gingerbread Castle `0aGd2kNCQpCkW/xGu
 ## Nachtrag 17.12.2026: UI-Überläufe, Abhängigkeitsabfrage, offene Klärungspunkte
 
 - **Entscheidung UI-Texte:** Buttons/Chips/Badges/Header-Buttons nutzen `overflow: elide`; zu lange Labels in „Meine Sachen“ wurden gekürzt („Löschen (N)“, „Alle auswählen“/„Keine“, „💾 Alles als ZIP“, „💾 Auswahl als ZIP“, „Doppelte“); Store-Buttons heißen „Im Browser“ und „Laden (experimentell)“; feste Höhen für lange Dialoge wurden vergrößert bzw. Texte mit `wrap` + `max-height` + `overflow: elide` begrenzt (Erfolg 480 px, Löschen 390 px, Fehler-Titel/Aktion, Store-Bestätigungsname); die Detail-Warnbox zeigt einen generischen, zweizeiligen Text (54 px) statt variabler Pack-Namensliste; Statusleiste rechts ist auf 440 px begrenzt und elidiert.
-- **Entscheidung Abhängigkeitsabfrage:** Vor jedem Download (Karte oder Detail) wird der Detail-Datensatz geladen, um `requiredPacks` gegen die erkannten Packs zu prüfen. Fehlen Packs, erscheint ein Dialog mit Liste (Name, Typ, „Fehlt“), Hinweis und den Optionen „Abbrechen“, „Nur Inhalt laden“, „Packs mitinstallieren“. „Packs mitinstallieren“ installiert die fehlenden Packs nacheinander (Manifest, Backup des vorhandenen Pack-Ordners, Fortschritt „Pack i/n: Name“) und startet danach automatisch den Inhalts-Download. Ohne erkannten/gesetzten Spielordner ist der Button deaktiviert und der Dialog erklärt warum. Schlägt eine Pack-Installation fehl (z. B. fehlendes Manifest), bricht die Pack-Kette ab, die Statusleiste meldet den Fehler und der Inhalt wird trotzdem geladen (Fallback), statt den Nutzer ohne Download stehen zu lassen. Nach erfolgreichem Download zeigt der Detail-Button „Nochmal laden (ersetzt nicht)“.
+- **Entscheidung Abhängigkeitsabfrage:** Vor jedem Download (Karte oder Detail) wird der Detail-Datensatz geladen, um `requiredPacks` gegen die erkannten Packs zu prüfen. Fehlen Packs, erscheint ein Dialog mit Liste (Name, Typ, „Fehlt“), Hinweis und den Optionen „Abbrechen“, „Nur Inhalt laden“, „Packs mitinstallieren“. „Packs mitinstallieren“ installiert die fehlenden Packs nacheinander (bevorzugt aus der lokalen kostenlosen EA-Basisinstallation `Delta/<CODE>`, sonst Manifest; Backup des vorhandenen Pack-Ordners, Fortschritt „Pack i/n: Name“) und startet danach automatisch den Inhalts-Download. Ohne erkannten/gesetzten Spielordner ist der Button deaktiviert und der Dialog erklärt warum. Schlägt eine Pack-Installation fehl (z. B. fehlendes Manifest), bricht die Pack-Kette ab, die Statusleiste meldet den Fehler und der Inhalt wird trotzdem geladen (Fallback), statt den Nutzer ohne Download stehen zu lassen. Nach erfolgreichem Download zeigt der Detail-Button „Nochmal laden (ersetzt nicht)“.
 - **VM-Nachweis (Windows 10, Test-VM):** Suchflow mit „Weihnachten“ zeigt 24 Treffer ohne Überlauf; Karten-Download eines nicht installierten Inhalts öffnet den Abhängigkeitsdialog (fehlendes EP05 „The Sims™ 4 Seasons“); mit gesetztem Test-Spielordner und lokalem Test-Manifest `data/packs/EP05.json` installiert „Packs mitinstallieren“ das Pack (1 Datei nach `Game/EP05`) und lädt danach den Inhalt erfolgreich herunter (Erfolgsdialog „Fertig!“). Detailansicht mit fehlendem Pack zeigt die gekürzte Warnbox und Pack-Liste ohne Überlauf; „Meine Sachen“-Toolbar passt in zwei Zeilen. Test-Manifest und Test-Spielordner waren nur lokale VM-Testartefakte.
 - **Offene Klärungspunkte (Nutzer m03545):**
   1. Store: Von 50 geladenen Produkten hat nur 1 einen `pack_code` (CLI-Gegenprobe: `50 Produkte, 1 mit packCode, 0 free`). Ursache: `normalize_name` entfernt nur englische Titel-Präfixe („the sims 4“), nicht das deutsche „Die Sims™ 4 …“; dadurch schlägt der Namensabgleich mit dem Pack-Katalog fast überall fehl, und nur ein zufälliger Treffer bekommt einen Code. Zusätzlich fehlen auf GitHub unter `data/packs/` bislang Manifeste (EP05.json → HTTP 404), sodass der experimentelle Pack-Download ohne lokale Manifeste scheitert (jetzt mit Fallback auf reinen Inhalts-Download).
@@ -730,7 +730,7 @@ The North Pole `MmvCcBzvQYalV1O7D8jc2g==`, Gingerbread Castle `0aGd2kNCQpCkW/xGu
 
 ## Nachtrag 18.12.2026 (3): Pfad-/Ordner-/Dark-Mode-Fixes, Release 0.2.0
 
-- **Store-Pfad (Nutzer m05527/m05556):** `scan_packs` scannt jetzt den echten Spielordner direkt nach Pack-Ordnern (`<Spielordner>\EP05\...` usw.) und weiterhin die alte Ablage `Game\Bin\Packs`; Ordner ohne Inhalt zählen nicht. Die Store-Seite bekommt den erkannten/gesetzten Spielordner aus `settings.game_dir` bzw. `game.install_dir` (nicht mehr den Dokumente-Ordner) und zeigt in der Statuszeile `Packs im Spielordner: <Pfad>` bzw. einen Hinweis, wenn kein Spielordner erkannt wurde. Ist die Store-Seite beim Eintreffen der Spielerkennung bereits offen, wird sie automatisch aktualisiert. `data\packs` bleibt ausschließlich für optionale Pack-Manifeste zuständig.
+- **Store-Pfad (Nutzer m05527/m05556, aktualisiert 21.12.2026):** `scan_packs` scannt das aktuelle Layout `<Spielordner>\Delta\<CODE>`, die alte Ablage `<Spielordner>\<CODE>` und `Game\Bin\Packs`; Ordner ohne Inhalt zählen nicht. Die Store-Seite bekommt den erkannten/gesetzten Spielordner aus `settings.game_dir` bzw. `game.install_dir` (nicht mehr den Dokumente-Ordner) und zeigt in der Statuszeile `Packs im Spielordner: <Pfad>` bzw. einen Hinweis, wenn kein Spielordner erkannt wurde. Ist die Store-Seite beim Eintreffen der Spielerkennung bereits offen, wird sie automatisch aktualisiert. `data\packs` bleibt ausschließlich für optionale Pack-Manifeste zuständig.
 - **Dark-Mode-Textfelder:** Die Slint-Oberfläche setzt in `App.init` explizit `Palette.color-scheme = ColorScheme.light`. Damit bleiben nativen `LineEdit`-Felder auch bei Windows-Dark-Mode weiß mit dunkler Schrift (vorher dunkle Felder mit dunklem Text). Die eigene helle Farbwelt (`Theme`) bleibt unverändert.
 - **Kein CMD-Flackern mehr:** Neue Core-Funktion `hide_console_window` setzt unter Windows `CREATE_NO_WINDOW` (`0x0800_0000`). Sie wird für interne Aufrufe von `reg query`, `tasklist`, `ps`, `cmd /C start` (Store-Links) und `explorer` (Ordner öffnen) verwendet. Die GUI bleibt `windows_subsystem = "windows"`.
 - **Pfadnormalisierung:** `normalize_path`/`normalize_path_for` vereinheitlichen Windows-Pfade auf Backslashes, kollabieren doppelte Trennzeichen und entfernen Trailing-Backslashes außer bei Laufwerkswurzeln. Angewendet auf Einstellungen (Laden/Speichern), `AppPaths`, Tray-/Mods-/Doku-Erkennung, `pack_dir`, Spiel-Ordnervorschläge und UI-Auswahl; UI-Eingaben mit `/` werden vor dem Speichern normalisiert. `SystemDrive`-Wurzel wird korrekt als `C:\` statt `C:/` gebildet (behebt den Windows-Pfadrekursions-/Anzeigefehler). Die Settings-Tests prüfen die Normalisierung.
@@ -787,3 +787,12 @@ The North Pole `MmvCcBzvQYalV1O7D8jc2g==`, Gingerbread Castle `0aGd2kNCQpCkW/xGu
 - **Tests:** `crates/gallery/src/fetch.rs` Mock-Server-Tests für 503→Detail→Payload/Thumbnails und Doppelfehler; `cargo test -p sims4cm-gallery` 14 grün; vollständiger Offline-Lauf (ohne UI) 44 Tests grün (Core 12, Diagnostics 7, Gallery 14, Store 6, Tray 5, CLI 0). `--features live` existiert nicht; Live-Canary ist `sims4cm --selftest --json doctor` / UI `--selftest`; Schema-Snapshots, echte Golden-Fixtures, Laufzeit-Canary und CI bleiben offen.
 - **Packs ohne Manifest:** `install_pack_from_manifest` sucht `--manifest` → `data/packs/<CODE>.json` → Remote-Template `https://raw.githubusercontent.com/Nick768/sims4-content-manager/main/data/packs/{code}.json`; im Repo keine Manifeste, Remote-Aufruf 404. **Ohne Manifest derzeit kein Pack-Download** (klare Fehlermeldung); kein automatischer CDN-/Entitlement-Abgleich. UI-Abhängigkeitsdialog fällt bei Pack-Fehler auf reinen Inhalts-Download zurück. Manifestformat, Backup, Integritätsprüfung und Ziel `<Spielordner>/<CODE>` sind implementiert; automatische Manifest-/Entitlement-Ermittlung bleibt offen.
 - **FK:** Header, Vision, Abgrenzung, UCs, §6.1–6.5, §7–§16, Risiken und offene Punkte auf Release 0.2.3 aktualisiert; historische Nachträge 0.2.2 (Canary 5/6) bleiben als Zeitstand stehen, aktueller Stand ist 6/6 mit Fallback. Alle fünf Release-ZIPs wurden mit bereinigtem README neu gepackt und hochgeladen; Größen/Hashes in §17/§18 sind aktualisiert.
+
+## Nachtrag 21.12.2026 (1): Packs ohne Manifest – EA-Basisinstallation und `packs-import`
+- **Anlass (Nutzer m07217/m07517/m08458):** Stand klären, ob Packs ohne Manifest kostenlos ladbar sind, und FK aktualisieren.
+- **Befund:** Die kostenlose EA-Basisinstallation von Die Sims 4 (über EA App/Claim) lädt ein 26,37-GB-Paket, in dem bereits **alle Pack-Deltas** enthalten sind. Die EA App entpackt sie nach `<Spiel>/Delta/<CODE>`; auf der Test-VM waren alle 119 vorhandenen Pack-Ordner (EP01–EP21, GP01–GP12, SP01–SP87, FP01; Delta insgesamt ca. 6,67 GB) vorhanden. Pack-Downloads brauchen daher kein Manifest: entweder die EA-Basisinstallation nutzen und die Packs übernehmen, oder das Basis-Archiv (ZIP64, ca. 27,27 GB, Range-fähig) mit EA-Token/`downloadUrl` laden und die `Delta/<CODE>`-Einträge extrahieren. Einzelne Packs sind nicht gratis (`grantEntitlement` für EP01 liefert `VAULT`-Fehler); im Basis-Archiv sind sie trotzdem enthalten.
+- **Code:** `crates/core/src/game.rs`: `scan_packs` erkennt jetzt `Delta/<CODE>` (aktuelles EA-App-Layout), legacy `<Spiel>/<CODE>` und `Game/Bin/Packs/<CODE>`; `pack_dir` liefert `Delta/<CODE>` (bei vorhandenem legacy `<CODE>`-Ordner diesen). `crates/store/src/lib.rs`: `import_pack_from_install(source_game_dir, data_dir, game_dir, code)` und `import_all_packs_from_install(...)` kopieren `<Quelle>/Delta/<CODE>` nach `<Ziel>/Delta/<CODE>`, erstellen bei vorhandenem Zielordner ein ZIP-Backup in `data/backups/`, melden Dateien/Bytes/Ziel. **Kein Manifest, kein Netzwerk, kein EA-Login im Tool nötig.**
+- **UI/CLI:** Store-Tab-Button „📦 Packs aus EA-App übernehmen“ nutzt die Standard-EA-Basisinstallation (`%ProgramFiles%\EA Games\The Sims 4` usw.) und den eingestellten Spielordner. CLI: `sims4cm packs-import --source "C:\Program Files\EA Games\The Sims 4" --game "D:\Spiel" [EP01 GP05 ...]` (ohne Codes = alle). Der Manifest-Weg bleibt optional (`pack-install EP01 --manifest EP01.json` bzw. `data/packs/<CODE>.json`), ist aber nicht mehr Voraussetzung.
+- **Tests:** `cargo test -p sims4cm-core -p sims4cm-store -p sims4cm-cli`: 12 Core + 7 Store + 0 CLI grün; neuer Store-Test prüft Import aus `Delta/EP99`, Backup und `import_all_packs_from_install`. Windows-VM-Test: `sims4cm.exe packs-import --source "C:\Program Files\EA Games\The Sims 4" --game C:\Users\Nico\fakegame2 EP01` → 14 Dateien, 294.559.527 Bytes nach `fakegame2\Delta\EP01`, Exit 0.
+- **Grenzen:** Tool-interner Basis-Archiv-Download (EA-Token/Claim) und Entitlement-Umgehung sind nicht implementiert; Voraussetzung ist eine vorhandene kostenlose EA-Basisinstallation (oder ein entpacktes Basis-Archiv). Der Import kopiert die Pack-Deltas; in einer Crack-/Unlocker-Umgebung müssen die Packs ggf. noch über den Unlocker aktiviert werden. Die alten Manifest-Aussagen in früheren Nachträgen bleiben Zeitstand; aktuell gilt dieser Nachtrag.
+- **Release 0.2.4 (21.12.2026):** Version in `Cargo.toml`/Slint auf 0.2.4; Store-Import-Button und „Packs mitinstallieren“ nutzen die EA-Basisinstallation automatisch. Offline-Tests: **45 grün** (Core 12, Diagnostics 7, Gallery 14, Store 7, Tray 5, CLI 0). Windows-Build: `Sims4ContentManager.exe` 12.841.472 B, `sims4cm.exe` 4.151.808 B; `dist/Sims4ContentManager-0.2.4-windows.zip` 8.808.429 B, SHA-256 `79c8c1786d2f3ff71183c599e3a8f0db011f68fc2abf60463e650bfff7d718aa`; Release https://github.com/Nick768/sims4-content-manager/releases/tag/v0.2.4. Der neue Store-Button ist im Release enthalten; der CLI-Import wurde auf der VM mit EP01 (14 Dateien, 294.559.527 Bytes) verifiziert.
